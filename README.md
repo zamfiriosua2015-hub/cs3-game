@@ -1,5 +1,30 @@
 # Counter Strike 3 — Multiplayer (gratis, pe Vercel)
 
+> ## ⚠️ UPDATE IMPORTANT — jocul online ESTE acum jocul offline
+> Versiunea veche online era un joc simplificat, diferit de cel offline. **Am reconstruit-o:**
+> acum online joci **exact jocul offline** (aceleași hărți Dust 2 / Mirage, meniu, sloturi 1-5,
+> Zeus, Butterfly Emerald, radio Z+1-6, fulare roșii/albastre, alegere Terorist/Counter,
+> magazine T și CT, bunny hop, inspect F) **plus** conturi, invitații Accept/Decline și
+> meci 1v1 / 5v5 cu prietenul (el apare în joc cu fularul opus; la 5v5 echipa ta de boți
+> contra echipa lui de boți). Solo cu boți merge din același meniu cât aștepți prietenul.
+>
+> ### Cum actualizezi site-ul deja pus pe Vercel (cs3-game-henna.vercel.app)
+> Nu trebuie să refaci proiectul. În repository-ul GitHub `cs3-game`:
+> 1. Deschide folderul **`public`** din repository.
+> 2. **Add file → Upload files** și urcă fișierele din `cs3-multiplayer-update.zip`
+>    (folderul `public` din zip), peste cele vechi — GitHub le înlocuiește:
+>    - `public/index.html` (înlocuit)
+>    - `public/style.css` (înlocuit)
+>    - `public/game.js` (înlocuit — jocul offline complet)
+>    - `public/mp.js` (**nou** — login/invitații/sincronizare)
+>    - `public/mp.css` (**nou**)
+>    - `public/three.min.js` (**nou** — motorul 3D, același ca offline)
+> 3. Apasă **Commit changes**. Vercel redeployează singur în ~1 minut.
+> 4. Reîncarcă site-ul cu **Ctrl+F5** (ca să nu vezi varianta veche din cache).
+>
+> Backend-ul (`api/`, `lib/`, `supabase/`) **nu s-a schimbat** — conturile, username-urile
+> și invitațiile rămân cum erau. Pașii Supabase/Google de mai jos rămân valabili.
+
 Joc FPS multiplayer în browser: duel **1 vs 1** sau **5 vs 5** (echipa ta de boți contra
 echipa prietenului), Dust 2 / Mirage, Terorist (fular roșu, plantezi C4) sau
 Counter-Terorist (fular albastru, defuse kit), magazin cu prețuri CS2, Zeus, Butterfly
@@ -109,12 +134,14 @@ Test automat API: `npm test`
 
 ## Cum funcționează (tehnic, pe scurt)
 
-- Frontend: HTML/CSS/JS + three.js (CDN), fără build step (`public/`).
+- Frontend: **jocul offline complet** (`public/game.js` + `style.css`, three.js inclus local în `public/three.min.js`) + `public/mp.js` pentru conturi/invitații/sincronizare. Fără build step.
 - API: o funcție serverless Vercel (`api/index.js` → `lib/server.js`), fără WebSocket:
   sincronizarea meciului se face prin **polling** (~5 ori/secundă): poziție, viață,
   lovituri, snapshot boți/rundă/bombă de la host (cel care invită simulează boții).
 - Date: un rând JSON în Supabase (`cs3_state`), scris doar de server cu service key.
   Parolele sunt hash-uite (scrypt), sesiunea e cookie `httpOnly`.
-- Limitări cinstite: nu e CS2 — hărțile sunt layout-uri simplificate inspirate din
-  Dust 2/Mirage, polling-ul adaugă un pic de lag față de offline, iar rândul JSON unic
-  din Supabase e gândit pentru meciuri mici între prieteni, nu pentru mii de jucători.
+- Limitări cinstite: hărțile/mecanica sunt exact cele din jocul offline (layout-uri
+  inspirate din Dust 2/Mirage, nu copiile Valve). Polling-ul (~5/sec) adaugă un pic de lag
+  față de offline: prietenul se mișcă ușor sacadat, loviturile ajung cu o mică întârziere.
+  Hostul (cel care invită) simulează boții/bomba/runda; dacă hostul iese, meciul se oprește.
+  Rândul JSON unic din Supabase e pentru meciuri între prieteni, nu mii de jucători.

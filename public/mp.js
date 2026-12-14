@@ -1,0 +1,388 @@
+/* Counter Strike 3 ONLINE = the offline game (game.js) + accounts,
+   invites and match sync through the polling API (lib/server.js).
+   Host (inviter) simulates bots/bomb/rounds; guest mirrors the snapshot.
+   The friend is rendered with the offline bot model + opposite scarf. */
+(function () {
+"use strict";
+var $ = function (id) { return document.getElementById(id); };
+var CS3 = window.CS3;
+var account = null, match = null, since = 0, queue = [];
+var inviteTimer = null, matchTimer = null, lastSnapRound = 0, seenDeclined = {};
+var remoteTarget = null, mirrorTargets = { bots: [], mates: [] };
+
+function api(path, opts) {
+  opts = opts || {};
+  return fetch(path, {
+    method: opts.method || "GET",
+    headers: { "Content-Type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (d) {
+      if (!r.ok) throw new Error(d.error || ("Eroare " + r.status));
+      return d;
+    });
+  });
+}
+function msg(id, text) { var e = $(id); if (e) e.textContent = text || ""; }
+
+/* ---------- auth ---------- */
+function showAuth(which) {
+  $("authOverlay").classList.remove("hidden");
+  $("authBox").classList.toggle("hidden", which !== "auth");
+  $("usernameBox").classList.toggle("hidden", which !== "username");
+}
+function enterMenu() {
+  $("authOverlay").classList.add("hidden");
+  $("myUsername").textContent = account.username;
+  var un = $("username"); if (un) un.value = account.username;
+  if (!inviteTimer) inviteTimer = setInterval(pollInvites, 2500);
+  pollInvites();
+}
+function refreshMe() {
+  return api("/api/me").then(function (d) {
+    account = d.account;
+    if (!d.googleConfigured) $("googleBtn").style.display = "none";
+    if (!account) showAuth("auth");
+    else if (!account.username) showAuth("username");
+    else enterMenu();
+  }).catch(function () { showAuth("auth"); });
+}
+function authAction(path) {
+  msg("authMsg", "");
+  api(path, { method: "POST", body: {
+    email: $("authEmail").value.trim(), password: $("authPassword").value
+  }}).then(function (d) {
+    account = d.account;
+    if (!account.username) showAuth("username"); else enterMenu();
+  }).catch(function (e) { msg("authMsg", e.message); });
+}
+$("loginBtn").addEventListener("click", function () { authAction("/api/auth/login"); });
+$("registerBtn").addEventListener("click", function () { authAction("/api/auth/register"); });
+$("claimBtn").addEventListener("click", function () {
+  msg("usernameMsg", "");
+  api("/api/username", { method: "POST", body: { username: $("usernameInput").value.trim() } })
+    .then(function (d) { account = d.account; enterMenu(); })
+    .catch(function (e) { msg("usernameMsg", e.message); });
+});
+$("logoutBtn").addEventListener("click", function () {
+  api("/api/auth/logout", { method: "POST", body: {} }).then(function () { location.reload(); });
+});
+
+/* ---------- invites ---------- */
+function selectedSide() {
+  var b = document.querySelector(".sideBtn.sel");
+  return b ? b.getAttribute("data-side") : "T";
+}
+function sendInvite(mode) {
+  var friend = $("friendUsername").value.trim();
+  if (!friend) { msg("inviteMsg", "Scrie username-ul prietenului."); return; }
+  msg("inviteMsg", "Se trimite invitația…");
+  api("/api/invites", { method: "POST", body: {
+    toUsername: friend, mode: mode, map: CS3.game.map,
+    difficulty: CS3.game.diff, side: selectedSide()
+  }}).then(function () {
+    msg("inviteMsg", "");
+    $("outgoing").textContent = "⏳ Invitație trimisă lui " + friend +
+      " (" + (mode === "5v5" ? "5 vs 5" : "duel 1v1") + ") — aștepți Accept…";
+  }).catch(function (e) { msg("inviteMsg", e.message); });
+}
+$("invite1v1").addEventListener("click", function () { sendInvite("1v1"); });
+$("invite5v5").addEventListener("click", function () { sendInvite("5v5"); });
+
+var pendingInvite = null;
+function pollInvites() {
+  if (!account || !account.username) return;
+  api("/api/invites").then(function (d) {
+    if (d.incoming && d.incoming.length && !pendingInvite) {
+      pendingInvite = d.incoming[0];
+      var i = pendingInvite;
+      $("inviteText").innerHTML = "<b>" + i.fromUsername + "</b> te invită la " +
+        (i.mode === "5v5" ? "<b>5 vs 5</b> (echipa lui vs echipa ta)" : "<b>duel 1 vs 1</b>") +
+        "<br>Hartă: <b>" + (i.map === "mirage" ? "Mirage" : "Dust 2") + "</b> · " +
+        "Tu ești <b>" + (i.side === "T" ? "Counter-Terorist (fular albastru)" : "Terorist (fular roșu)") + "</b>";
+      $("invitePopup").classList.remove("hidden");
+    }
+    (d.outgoing || []).forEach(function (o) {
+      if (o.status === "accepted" && o.matchId && (!match || match.id !== o.matchId)) {
+        $("outgoing").textContent = "✅ " + o.toUsername + " a acceptat! Intrăm în meci…";
+        api("/api/match?id=" + encodeURIComponent(o.matchId))
+          .then(function (r) { startMpMatch(r.match); })
+          .catch(function () {});
+      } else if (o.status === "declined" && !seenDeclined[o.id]) {
+        seenDeclined[o.id] = 1;
+        $("outgoing").textContent = "❌ " + o.toUsername + " a refuzat invitația.";
+      }
+    });
+  }).catch(function () {});
+}
+$("acceptBtn").addEventListener("click", function () {
+  if (!pendingInvite) return;
+  var id = pendingInvite.id; pendingInvite = null;
+  $("invitePopup").classList.add("hidden");
+  api("/api/invites/respond", { method: "POST", body: { id: id, accept: true } })
+    .then(function (d) { startMpMatch(d.match); })
+    .catch(function (e) { msg("inviteMsg", e.message); });
+});
+$("declineBtn").addEventListener("click", function () {
+  if (!pendingInvite) return;
+  var id = pendingInvite.id; pendingInvite = null;
+  $("invitePopup").classList.add("hidden");
+  api("/api/invites/respond", { method: "POST", body: { id: id, accept: false } }).catch(function () {});
+});
+
+/* ---------- match ---------- */
+function startMpMatch(view) {
+  var names = Object.keys(view.players);
+  var opp = names.filter(function (n) { return n !== account.username; })[0];
+  match = {
+    id: view.id, host: !!view.youAreHost, mode: view.mode, opp: opp,
+    mySide: view.players[account.username].side
+  };
+  since = view.eventSeq || 0; queue = []; lastSnapRound = 0;
+  window.__mpActive = true;
+  CS3.setMapDiffMode(view.map, view.difficulty, view.mode);
+  CS3.setSide(match.mySide);
+  var un = $("username"); if (un) un.value = account.username;
+  var r = CS3.remoteBot;
+  r.name = opp; r.active = true; r.alive = true; r.hp = r.maxHp = 100;
+  r.kills = 0; r.deaths = 0; r.money = 800; r.group.visible = true;
+  r.group.rotation.set(0, 0, 0);
+  var sp = CS3.spawns()[match.mySide === "T" ? "CT" : "T"];
+  r.group.position.set(sp.x, 0, sp.z); r.yaw = sp.yaw;
+  remoteTarget = { x: sp.x, z: sp.z, yaw: sp.yaw };
+  CS3.startMatch();
+  var chip = $("fpsChip");
+  if (chip) chip.innerHTML = "ONLINE · " + account.username + " vs " + opp +
+    " · <span id=\"fpsNum\">60</span> FPS";
+  CS3.showToast("🌐 Meci online cu " + opp + " — " +
+    (match.mode === "5v5" ? "5 vs 5, echipa ta vs echipa lui" : "duel 1 vs 1"));
+  if (matchTimer) clearInterval(matchTimer);
+  matchTimer = setInterval(pollMatch, 200);
+  pollMatch();
+}
+function stopMatch() {
+  match = null; window.__mpActive = false; queue = [];
+  if (matchTimer) { clearInterval(matchTimer); matchTimer = null; }
+  CS3.remoteBot.active = false; CS3.remoteBot.group.visible = false;
+}
+window.__mpOnShowMenu = function () { if (match) stopMatch(); };
+window.__mpIsGuest = function () { return !!(match && !match.host); };
+
+function botSnap(list) {
+  return list.map(function (b) {
+    return { x: +b.group.position.x.toFixed(2), z: +b.group.position.z.toFixed(2),
+      yaw: +b.yaw.toFixed(2), hp: Math.round(b.hp), alive: b.alive,
+      active: b.active, name: b.name, kills: b.kills, deaths: b.deaths };
+  });
+}
+function hostSnapshot() {
+  var g = CS3.game, bomb = CS3.bomb;
+  return {
+    round: g.round, phase: g.phase, timer: Math.ceil(g.timer),
+    scoreYou: g.scoreYou, scoreBots: g.scoreBots,
+    bomb: { state: bomb.state, site: bomb.site, x: bomb.x, z: bomb.z,
+      timer: Math.ceil(bomb.timer), wasPlanted: bomb.wasPlanted },
+    bots: botSnap(CS3.bots), mates: botSnap(CS3.mates)
+  };
+}
+function pollMatch() {
+  if (!match) return;
+  var p = CS3.player, inv = CS3.inv();
+  var body = {
+    matchId: match.id, since: since,
+    player: { x: +p.pos.x.toFixed(2), y: +(p.jumpY || 0).toFixed(2),
+      z: +p.pos.z.toFixed(2), yaw: +p.yaw.toFixed(3), pitch: +p.pitch.toFixed(3),
+      hp: Math.round(p.hp), alive: p.alive, weapon: inv.current,
+      side: match.mySide, money: inv.money,
+      kills: CS3.game.kills, deaths: CS3.game.deaths },
+    events: queue.splice(0, queue.length)
+  };
+  if (match.host) body.hostSnapshot = hostSnapshot();
+  api("/api/match/state", { method: "POST", body: body })
+    .then(function (d) { applyMatchView(d.match); })
+    .catch(function () {});
+}
+function applyMatchView(view) {
+  if (!match || view.id !== match.id) return;
+  since = Math.max(since, view.eventSeq || 0);
+  (view.events || []).forEach(handleEvent);
+  var oppState = view.players[match.opp] && view.players[match.opp].state;
+  if (oppState) {
+    remoteTarget = { x: oppState.x, z: oppState.z, yaw: oppState.yaw, y: oppState.y || 0 };
+    var r = CS3.remoteBot;
+    if (match.host) {
+      /* host keeps authoritative remote hp (bot/player damage applied here);
+         only adopt death if guest reports dead and host still thinks alive
+         from a cause host did not see (own grenade etc.) */
+      if (!oppState.alive && r.alive && CS3.game.phase === "live") {
+        r.hp = 0; CS3.killBot(r, false, { team: "mate", name: "—", kills: 0, money: 0 });
+      }
+    } else {
+      r.hp = oppState.hp; r.alive = oppState.alive;
+      r.kills = oppState.kills || 0; r.deaths = oppState.deaths || 0;
+      r.money = oppState.money || 0; CS3.drawBar(r);
+    }
+  }
+  if (!match.host && view.hostSnapshot) applySnapshot(view.hostSnapshot);
+}
+function applySnapshot(s) {
+  var g = CS3.game;
+  if (s.round !== lastSnapRound) {
+    if (lastSnapRound !== 0 && s.round > lastSnapRound) {
+      g.round = s.round;
+      CS3.resetRound();           /* revive, respawn, buy time, loadout rules */
+      g.phaseT = 1.7;
+      var r = CS3.remoteBot;
+      r.active = true; r.alive = true; r.hp = r.maxHp = 100; r.group.visible = true;
+      r.group.rotation.set(0, 0, 0);
+    }
+    lastSnapRound = s.round;
+  }
+  g.scoreYou = s.scoreBots; g.scoreBots = s.scoreYou;   /* mirrored perspective */
+  g.timer = s.timer;
+  if (s.phase === "roundEnd" && g.phase !== "roundEnd") {
+    g.phase = "roundEnd"; g.phaseT = 2.7;
+    CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 2.7, "#ffd34d");
+  } else if (s.phase !== "roundEnd") {
+    g.phase = s.phase;
+  }
+  var bomb = CS3.bomb;
+  if (bomb.state !== "planted" || s.bomb.state !== "planted") {
+    bomb.state = s.bomb.state; bomb.site = s.bomb.site;
+    bomb.x = s.bomb.x; bomb.z = s.bomb.z; bomb.wasPlanted = s.bomb.wasPlanted;
+  }
+  bomb.timer = s.bomb.timer;
+  CS3.bombMesh.visible = s.bomb.state === "planted";
+  if (s.bomb.state === "planted") CS3.bombMesh.position.set(s.bomb.x, 0, s.bomb.z);
+  /* guest enemy bots = host mates; guest mates = host enemy bots */
+  mirrorTargets.bots = s.mates || [];
+  mirrorTargets.mates = s.bots || [];
+  applyMirrorMeta(CS3.bots, mirrorTargets.bots);
+  applyMirrorMeta(CS3.mates, mirrorTargets.mates);
+  CS3.updateHUD();
+}
+function applyMirrorMeta(list, snaps) {
+  list.forEach(function (b, i) {
+    var s = snaps[i];
+    if (!s) { b.active = false; b.group.visible = false; return; }
+    b.active = s.active; b.group.visible = s.active;
+    b.name = s.name; b.hp = s.hp; b.alive = s.alive;
+    b.kills = s.kills; b.deaths = s.deaths;
+    CS3.drawBar(b);
+  });
+}
+function moveToward(bot, t, dt) {
+  if (!t) return;
+  var p = bot.group.position;
+  var dx = t.x - p.x, dz = t.z - p.z;
+  var d = Math.hypot(dx, dz);
+  if (d > 6) { p.x = t.x; p.z = t.z; }
+  else { var k = Math.min(1, dt * 10); p.x += dx * k; p.z += dz * k; }
+  p.y = t.y || 0;
+  /* bot model faces +z when rotated by yaw; player forward is
+     (-sin yaw, -cos yaw), so the friend model needs yaw + PI */
+  bot.yaw = t.yaw != null ? (bot.isRemote ? t.yaw + Math.PI : t.yaw) : bot.yaw;
+  bot.group.rotation.y = bot.yaw;
+  if (!bot.alive) {
+    bot.group.rotation.x = Math.max(-Math.PI / 2, (bot.group.rotation.x || 0) - dt * 6);
+  } else {
+    bot.group.rotation.x = 0;
+    bot.walkPhase += dt * (d > 0.05 ? 9 : 0);
+    var sw = Math.sin(bot.walkPhase) * (d > 0.05 ? 0.55 : 0);
+    bot.legL.rotation.x = sw; bot.legR.rotation.x = -sw;
+  }
+}
+window.__mpMirrorTick = function (dt) {
+  CS3.bots.forEach(function (b, i) { if (b.active) moveToward(b, mirrorTargets.bots[i], dt); });
+  CS3.mates.forEach(function (m, i) { if (m.active) moveToward(m, mirrorTargets.mates[i], dt); });
+  if (CS3.remoteBot.active) moveToward(CS3.remoteBot, remoteTarget, dt);
+};
+window.__mpHostTick = function (dt) {
+  if (CS3.remoteBot.active) moveToward(CS3.remoteBot, remoteTarget, dt);
+};
+
+/* ---------- combat events ---------- */
+window.__mpOnHit = function (bot, dmg, head) {
+  if (!match) return;
+  if (bot.isRemote) queue.push({ type: "hit", target: match.opp, dmg: Math.round(dmg) });
+  else if (!match.host) queue.push({ type: "bothit", target: "mate" + bot.i,
+    dmg: Math.round(dmg), data: { head: !!head } });
+};
+window.__mpQueueHit = function (dmg) {
+  if (match) queue.push({ type: "hit", target: match.opp, dmg: Math.round(dmg) });
+};
+window.__mpOnPlayerDied = function () {
+  if (!match) return;
+  queue.push({ type: "died" });
+  if (match.host) window.__mpCheckRoundEnd();
+};
+window.__mpOnPlant = function (site) {
+  if (match && !match.host)
+    queue.push({ type: "plant", data: { site: site.name,
+      x: CS3.player.pos.x, z: CS3.player.pos.z } });
+};
+window.__mpOnDefuse = function () {
+  if (match && !match.host) queue.push({ type: "defuse" });
+};
+window.__mpOnFlash = function (pos) {
+  if (!match) return;
+  var r = CS3.remoteBot;
+  if (r.active && r.alive &&
+      Math.hypot(r.group.position.x - pos.x, r.group.position.z - pos.z) < 26)
+    queue.push({ type: "flash" });
+};
+window.__mpCheckRoundEnd = function () {
+  if (!match || !match.host || CS3.game.phase !== "live") return;
+  var enemyAlive = CS3.bots.filter(function (b) { return b.active && b.alive; }).length +
+    (CS3.remoteBot.active && CS3.remoteBot.alive ? 1 : 0);
+  var teamAlive = (CS3.player.alive ? 1 : 0) +
+    CS3.mates.filter(function (m) { return m.active && m.alive; }).length;
+  var planted = CS3.bomb.state === "planted";
+  if (enemyAlive === 0) {
+    if (planted && CS3.isCT()) {
+      CS3.showBanner("TERRORIȘTII ELIMINAȚI", "DEFUSEAZĂ BOMBA LA " + CS3.bomb.site, 2.4, "#7db3e8");
+    } else CS3.endRound("you", "ROUND WON", CS3.isCT() ? "SITE DEFENDED" : "SITE CLEARED");
+  } else if (teamAlive === 0) {
+    if (planted && !CS3.isCT()) {
+      CS3.showBanner("ECHIPA A CĂZUT", "BOMBA E PLANTATĂ — SPERĂ CĂ NU DEFUSEAZĂ", 2.4, "#ff6a4d");
+    } else CS3.endRound("bots", "ROUND LOST", "ECHIPA LUI " + match.opp + " CÂȘTIGĂ RUNDA");
+  }
+};
+function handleEvent(ev) {
+  if (!match) return;
+  var r = CS3.remoteBot;
+  if (ev.type === "hit") {
+    CS3.damagePlayer(ev.dmg, r);
+  } else if (ev.type === "bothit" && match.host) {
+    var idx = parseInt(String(ev.target).replace("mate", ""), 10);
+    var mate = CS3.mates[idx];
+    if (mate && mate.active && mate.alive) {
+      CS3.damageMate(mate, ev.dmg, { name: match.opp, kills: 0, money: 0 });
+      window.__mpCheckRoundEnd();
+    }
+  } else if (ev.type === "died") {
+    if (r.alive) { r.hp = 0; r.alive = false; r.deaths++; CS3.drawBar(r); }
+    if (match.host) window.__mpCheckRoundEnd();
+  } else if (ev.type === "plant" && match.host) {
+    var site = CS3.SITES().filter(function (s) { return s.name === ev.data.site; })[0];
+    if (site && CS3.bomb.state !== "planted")
+      CS3.plantBombAt(site, ev.data.x, ev.data.z, r);
+  } else if (ev.type === "defuse" && match.host) {
+    if (CS3.bomb.state === "planted") {
+      CS3.bomb.state = "defused"; CS3.bombMesh.visible = false;
+      CS3.endRound("bots", "BOMB DEFUSED", match.opp.toUpperCase() + " A DEFUSAT BOMBA");
+    }
+  } else if (ev.type === "flash") {
+    var fo = $("flashOverlay");
+    if (fo) { fo.style.transition = "none"; fo.style.opacity = 0.92;
+      setTimeout(function () { fo.style.transition = "opacity 2.2s"; fo.style.opacity = 0; }, 60); }
+  }
+}
+
+/* solo start = offline bots, no MP state */
+$("startBtn").addEventListener("click", function () {
+  if (!match) window.__mpActive = false;
+}, true);
+
+refreshMe();
+})();

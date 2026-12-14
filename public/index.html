@@ -1,140 +1,278 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ro">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Counter Strike 3 — Multiplayer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>COUNTER STRIKE 3 — Multiplayer</title>
 <link rel="stylesheet" href="style.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<link rel="stylesheet" href="mp.css">
 </head>
 <body>
-<div id="app">
-  <header id="topbar">
-    <div class="logo">CS3 <span>COUNTER STRIKE 3</span></div>
-    <div id="userbox" class="hidden">
-      <div>Conectat ca: <b id="myUsername">—</b> <span class="online">● Online</span></div>
-      <button id="logoutBtn" class="btn small danger">LOG OUT</button>
-    </div>
-  </header>
 
-  <!-- AUTH -->
-  <section id="authScreen" class="panel center">
-    <h1>COUNTER STRIKE 3</h1>
-    <p class="sub">Multiplayer: duel 1 vs 1 sau 5 vs 5, echipa ta contra echipa prietenului.</p>
-    <a id="googleBtn" class="btn google" href="/api/auth/google">Continuă cu Google</a>
-    <div class="or">sau cu email + parolă</div>
-    <input id="authEmail" type="email" placeholder="Email" autocomplete="email">
-    <input id="authPassword" type="password" placeholder="Parolă (minim 6 caractere)" autocomplete="current-password">
+<div id="game"></div>
+<div id="errBox"></div>
+
+<div id="hud">
+  <div id="fpsChip" class="plate">ONLINE · <span id="fpsNum">60</span> FPS</div>
+  <div id="topbar" class="plate">
+    <div class="side" id="sideYou"><div class="lbl" id="sideYouLbl">YOU · T</div><div class="num" id="scoreYou">0</div></div>
+    <div id="midbox">
+      <div id="timer">1:55</div>
+      <div id="roundLabel">ROUND 1/24 · FIRST TO 13</div>
+      <div id="alivePips"></div>
+    </div>
+    <div class="side" id="sideBots"><div class="lbl" id="sideBotsLbl">CT</div><div class="num" id="scoreBots">0</div></div>
+  </div>
+  <canvas id="radar" width="268" height="268" aria-label="Map radar — tap for radio commands" title="Radio commands (Z)"></canvas>
+  <div id="radarHint">📻 <span class="pc-only">Z = RADIO</span><span class="touch-only">TAP RADAR = RADIO</span></div>
+  <div id="radioMenu" role="menu" aria-label="Radio commands">
+    <div id="radioHead"><span>📻 RADIO</span><span class="rsub">apasă 1–6 · Z închide</span><button type="button" id="radioClose" aria-label="Close radio menu">✕</button></div>
+    <div id="radioList">
+      <button type="button" class="radioBtn" data-radio="1"><span class="rnum">1</span><span><span class="rname">Follow me!</span><span class="rro">Urmează-mă</span></span></button>
+      <button type="button" class="radioBtn" data-radio="2"><span class="rnum">2</span><span><span class="rname">Go go go!</span><span class="rro">Rush — atacați site-ul</span></span></button>
+      <button type="button" class="radioBtn" data-radio="3"><span class="rnum">3</span><span><span class="rname">Hold this position!</span><span class="rro">Rămâneți pe poziție</span></span></button>
+      <button type="button" class="radioBtn" data-radio="4"><span class="rnum">4</span><span><span class="rname">Go to A!</span><span class="rro">Mergeți la A</span></span></button>
+      <button type="button" class="radioBtn" data-radio="5"><span class="rnum">5</span><span><span class="rname">Go to B!</span><span class="rro">Mergeți la B</span></span></button>
+      <button type="button" class="radioBtn" data-radio="6"><span class="rnum">6</span><span><span class="rname">Need backup!</span><span class="rro">Regroup — veniți la mine</span></span></button>
+    </div>
+    <div id="radioFoot">Doar tu dai ordine coechipierilor.</div>
+  </div>
+  <div id="radioFeed" aria-live="polite"></div>
+  <div id="sysBtns">
+    <button class="sysbtn" id="buyBtn" aria-label="Buy menu (B)" style="color:#57d977">$</button>
+    <button class="sysbtn" id="soundBtn" aria-label="Sound on or off">♪</button>
+    <button class="sysbtn" id="pauseBtn" aria-label="Pause">❚❚</button>
+    <button class="sysbtn" id="scoreBtn" aria-label="Scoreboard (Tab)" style="color:#ffd34d">≡</button>
+  </div>
+  <div id="slots" role="group" aria-label="Weapon slots">
+    <button type="button" class="slot empty" data-slot="1"><span class="snum">1</span><span class="sname">—</span><span class="ssub">ARMĂ</span></button>
+    <button type="button" class="slot" data-slot="2"><span class="snum">2</span><span class="sname">Glock-18</span><span class="ssub">PISTOL</span></button>
+    <button type="button" class="slot" data-slot="3"><span class="snum">3</span><span class="sname">Butterfly</span><span class="ssub">EMERALD</span></button>
+    <button type="button" class="slot empty" data-slot="4"><span class="snum">4</span><span class="sname">Grenadă</span><span class="ssub">—</span></button>
+    <button type="button" class="slot" data-slot="5"><span class="snum">5</span><span class="sname">Bombă C4</span><span class="ssub">PLANT A/B</span></button>
+  </div>
+  <div id="buyChip">BUY ZONE · B · 0:20</div>
+  <div id="toast"></div>
+  <div id="bombStatus" class="plate"></div>
+  <div id="plantBar"><div id="plantLabel">PLANTING…</div><div id="plantTrack"><div id="plantFill"></div></div></div>
+  <div id="killfeed"></div>
+  <div id="dmgVin"></div>
+  <div id="lowHp"></div>
+  <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
+  <div id="hitmarker"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>
+  <div id="banner"><div id="bannerTitle">ROUND 1</div><div id="bannerSub">ELIMINATE ALL BOTS</div></div>
+
+  <div id="vitals" class="plate">
     <div class="row">
-      <button id="loginBtn" class="btn primary">LOGIN</button>
-      <button id="registerBtn" class="btn">CONT NOU</button>
+      <div><div class="lbl">HEALTH</div><div id="healthNum">100</div></div>
+      <div id="armorWrap"><div class="lbl">ARMOR</div><div id="armorNum">0</div></div>
+      <div><div class="lbl">MONEY</div><div id="moneyNum">$800</div></div>
     </div>
-    <p id="authMsg" class="msg"></p>
-  </section>
-
-  <!-- USERNAME -->
-  <section id="usernameScreen" class="panel center hidden">
-    <h2>Alege-ți username-ul</h2>
-    <p class="sub">Username-ul este <b>unic și permanent</b>: dacă e luat, alegi altul.
-    După ce l-ai ales nu se mai poate schimba și rămâne același pe orice dispozitiv.</p>
-    <input id="usernameInput" maxlength="16" placeholder="Username (3-16, litere/cifre/_)">
-    <button id="claimBtn" class="btn primary">CONFIRMĂ USERNAME</button>
-    <p id="usernameMsg" class="msg"></p>
-  </section>
-
-  <!-- LOBBY -->
-  <main id="lobby" class="hidden">
-    <div class="grid">
-      <section class="panel">
-        <h2>⚔ DUEL 1 vs 1</h2>
-        <label>Username-ul prietenului</label>
-        <input id="friendUsername" maxlength="16" placeholder="ex: prieten123">
-        <div class="row">
-          <button id="invite1v1" class="btn primary">INVITĂ LA DUEL 1v1</button>
-          <button id="invite5v5" class="btn primary alt">INVITĂ LA 5 vs 5</button>
-        </div>
-        <p class="sub">La 5 vs 5: tu + 4 boți contra prietenului + 4 boți. Echipa ta vs echipa lui.</p>
-        <p id="inviteMsg" class="msg"></p>
-        <div id="outgoing"></div>
-      </section>
-
-      <section class="panel">
-        <h2>MECI</h2>
-        <label>Hartă</label>
-        <div class="seg" id="mapSeg">
-          <button data-v="dust2" class="on">Dust 2</button>
-          <button data-v="mirage">Mirage</button>
-        </div>
-        <label>Dificultate boți</label>
-        <div class="seg" id="diffSeg">
-          <button data-v="easy">Easy</button>
-          <button data-v="medium" class="on">Medium</button>
-          <button data-v="hard">Hard</button>
-        </div>
-        <label>Echipa ta</label>
-        <div class="seg" id="sideSeg">
-          <button data-v="T" class="on red">TERORIST 🧣 roșu</button>
-          <button data-v="CT" class="blue">COUNTER 🧣 albastru</button>
-        </div>
-        <div class="row">
-          <button id="practice1v1" class="btn">JOACĂ 1v1 CU BOT</button>
-          <button id="practice5v5" class="btn">JOACĂ 5v5 CU BOȚI</button>
-        </div>
-        <p class="sub">Controale laptop: WASD, mouse (click = blochează mouse-ul), click stânga tragi,
-        click dreapta scope, B cumpără (doar în spawn), 1-5 sloturi, 4 de mai multe ori = grenade,
-        3 de două ori = Zeus, E plantează/defuse, F inspect, Z + 1-6 radio, Space bunny hop cu cuțitul.
-        Pe telefon: joystick + butoane, atinge radarul pentru radio. Ține telefonul întins (landscape).</p>
-      </section>
-    </div>
-  </main>
-
-  <!-- INVITE POPUP -->
-  <div id="invitePopup" class="popup hidden">
-    <div class="popupCard">
-      <h3>🔔 INVITAȚIE PRIMITĂ</h3>
-      <p id="inviteText"></p>
-      <div class="row">
-        <button id="acceptBtn" class="btn accept">✓ ACCEPT</button>
-        <button id="declineBtn" class="btn decline">✕ DECLINE</button>
-      </div>
-    </div>
+    <div id="healthBar"><div id="healthFill"></div></div>
+  </div>
+  <div id="ammoBox" class="plate">
+    <div id="reloadMsg"></div>
+    <div><span id="ammoNum">20</span> <span style="color:#b9c4cf;font-weight:700">/ ∞</span></div>
+    <div class="lbl" id="weaponName">GLOCK-18 · SEMI</div>
+    <div id="nadeInfo"></div>
   </div>
 
-  <!-- GAME -->
-  <div id="gameWrap" class="hidden">
-    <canvas id="gameCanvas"></canvas>
-    <canvas id="radar" width="150" height="150"></canvas>
-    <div id="slots"></div>
-    <div id="hud">
-      <div id="hudLeft"><span id="hp">100 HP</span> <span id="armor">0</span> <span id="money">$800</span></div>
-      <div id="hudCenter"><span id="score">0 — 0</span><br><span id="roundInfo"></span></div>
-      <div id="hudRight"><span id="ammo"></span><br><span id="weaponName"></span></div>
+  <div id="mouseHint" class="plate">CLICK GAME TO <b>LOCK MOUSE</b> · LEFT CLICK <b>SHOOTS</b> · <b>B</b> BUY · <b>Z</b> RADIO (apoi <b>1–6</b>) · RIGHT CLICK <b>SCOPE</b> · <b>ESC</b> PAUSE</div>
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <button type="button" class="tbtn" id="plantBtn">PLANT</button>
+  <button type="button" class="tbtn" id="crouchBtn">CROUCH</button>
+  <button type="button" class="tbtn" id="jumpBtn">JUMP</button>
+  <button type="button" class="tbtn" id="reloadBtn">RELOAD</button>
+  <button type="button" class="tbtn" id="scopeBtn">SCOPE</button>
+  <button type="button" class="tbtn" id="inspectBtn" aria-label="Inspect weapon">INSPECT</button>
+  <button type="button" class="tbtn" id="fireBtn">FIRE</button>
+</div>
+
+<div id="scopeOverlay"><div id="scopeRing"></div></div>
+<div id="flashOverlay"></div>
+
+<div class="overlay hidden" id="buyOverlay">
+  <div class="card" id="buyCard">
+    <div id="buyHead">
+      <h2 id="buyTitle">Terrorist <span>Buy Menu</span></h2>
+      <div id="buyMoney">$800</div>
     </div>
-    <div id="crosshair">+</div>
-    <div id="scopeOverlay" class="hidden"></div>
-    <div id="flashOverlay"></div>
-    <div id="feed"></div>
-    <div id="centerMsg"></div>
-    <div id="progressWrap" class="hidden"><div id="progressBar"></div><span id="progressText"></span></div>
-    <div id="buyMenu" class="hidden"></div>
-    <div id="radioMenu" class="hidden"></div>
-    <div id="scoreboard" class="hidden"></div>
-    <button id="leaveBtn" class="btn small danger">IEȘI DIN MECI</button>
-    <div id="touchUI" class="hidden">
-      <div id="joystick"><div id="stick"></div></div>
-      <div id="touchBtns">
-        <button data-k="fire" class="big">FIRE</button>
-        <button data-k="scope">SCOPE</button>
-        <button data-k="jump">JUMP</button>
-        <button data-k="reload">RELOAD</button>
-        <button data-k="use">E PLANT/DEFUSE</button>
-        <button data-k="inspect">INSPECT</button>
-        <button data-k="buy">B BUY</button>
-      </div>
+    <div id="buyLoadout"></div>
+    <div id="buyGrid"></div>
+    <div id="buyFoot">
+      <button class="bigbtn" id="buyCloseBtn">▶ Back to fight (B)</button>
     </div>
-    <div id="rotateOverlay" class="hidden"><div>📱 Întoarce telefonul<br><span>Joacă întins (landscape), ecran complet</span><br><button id="fsBtn" class="btn primary">ECRAN COMPLET</button></div></div>
+    <div id="buyHint">Cumpără doar din spawn · o armă din fiecare · grenade max 4 (flash ×2) · win rounds +$3,250 · die and you lose your gear, like CS2.</div>
   </div>
 </div>
+
+<div class="overlay" id="menu">
+  <div class="card">
+    <div class="kicker">MULTIPLAYER ONLINE · DUEL CU PRIETENUL</div>
+    <h1>Counter<br>Strike <span class="three">3</span></h1>
+    <div class="tagline">ANY DEVICE · <b>NO LAG</b> · NO DOWNLOADS</div>
+    <p class="mission" id="missionText">You are the Terrorist vs Counter-Terrorist bots. <b style="color:#ff6b5e">Coechipierii tăi au fular roșu</b>, <b style="color:#7db3e8">CT-ii au fular albastru</b>. <b>Plant the C4 at A or B</b> (hold <b>E</b>) or eliminate every bot — first to <b>13 rounds</b> wins. You start with a <b>Glock-18 and $800</b>. <b>Cumpără doar din spawn</b>, în primele <b>20 de secunde</b> ale rundei (<b>B</b>), earn cash per kill, save for the <b>AWP</b>.</p>
+    <p class="pickLabel">ALEGE ECHIPA · CHOOSE SIDE</p>
+    <div class="sideRow" role="group" aria-label="Team side">
+      <button class="sideBtn sel" data-side="T"><span class="dname">TERRORIST</span><span class="ddesc">fular <b style="color:#ff8a7d">roșu</b> · Glock-18<br>plantează C4 la A sau B (E)</span></button>
+      <button class="sideBtn" data-side="CT"><span class="dname">COUNTER-TERRORIST</span><span class="ddesc">fular <b style="color:#8fc0f2">albastru</b> · USP-S<br>apără A/B · defusează bomba (E)</span></button>
+    </div>
+    <p class="pickLabel">ALEGE MAPA · CHOOSE MAP</p>
+    <div class="mapRow" role="group" aria-label="Map">
+      <button class="mapBtn sel" data-map="dust2"><span class="dname">DUST 2</span><span class="ddesc">Tunnels spre B (stânga) · Mid Doors<br>Long A (dreapta) · Short / Catwalk</span></button>
+      <button class="mapBtn" data-map="mirage"><span class="dname">MIRAGE</span><span class="ddesc">Top Mid · Connector/Jungle · Palace/Ramp A<br>B Apartments · Arches · Market</span></button>
+    </div>
+    <p class="pickLabel">BOȚI · DIFFICULTY</p>
+    <div class="diffRow" role="group" aria-label="Bot difficulty">
+      <button class="diff" data-diff="easy"><span class="dname">EASY</span><span class="ddesc">3 slow bots<br>bad aim · learn the map</span></button>
+      <button class="diff sel" data-diff="medium"><span class="dname">MEDIUM</span><span class="ddesc">4 bots<br>real fight · strafing</span></button>
+      <button class="diff" data-diff="hard"><span class="dname">HARD</span><span class="ddesc">5 fast bots<br>sharp aim · good luck</span></button>
+    </div>
+    <p class="pickLabel">MOD · GAME MODE</p>
+    <div class="modeRow" role="group" aria-label="Game mode">
+      <button class="modeBtn" data-mode="1v1"><span class="dname">1 VS 1</span><span class="ddesc">tu vs 1 bot</span></button>
+      <button class="modeBtn sel" data-mode="5v5"><span class="dname">5 VS 5</span><span class="ddesc" id="mode5Desc">tu + 4 coechipieri (fular roșu)<br>vs 5 CT (fular albastru)</span></button>
+      <button class="modeBtn" data-mode="solo"><span class="dname">SOLO</span><span class="ddesc">tu vs 3–5 boți<br>(după dificultate)</span></button>
+    </div>
+    
+    <div id="mpPanels">
+      <p class="pickLabel">🌐 MULTIPLAYER · JOACĂ CU PRIETENUL</p>
+      <div class="mpGrid">
+        <div class="mpPanel">
+          <div class="mpTitle">⚔ DUEL 1 vs 1</div>
+          <input id="friendUsername" maxlength="16" placeholder="Username-ul prietenului" autocomplete="off" spellcheck="false">
+          <div class="mpRow">
+            <button type="button" class="mpBtn" id="invite1v1">INVITĂ 1v1</button>
+            <button type="button" class="mpBtn alt" id="invite5v5">INVITĂ 5 vs 5</button>
+          </div>
+          <div class="mpSub">La 5 vs 5: echipa ta (tu + 4 boți) contra echipa lui (el + 4 boți).
+          Harta, dificultatea și echipa le alegi mai sus. Lui îi apare <b>ACCEPT / DECLINE</b>.</div>
+          <div id="inviteMsg" class="mpMsg"></div>
+          <div id="outgoing"></div>
+        </div>
+        <div class="mpPanel">
+          <div class="mpTitle">👤 CONTUL TĂU</div>
+          <div class="mpSub">Conectat ca <b id="myUsername">—</b> <span style="color:#57d977">● Online</span><br>
+          Username-ul e unic și permanent, același pe orice dispozitiv.</div>
+          <button type="button" class="mpBtn danger" id="logoutBtn">LOG OUT</button>
+          <div class="mpSub" style="margin-top:8px">Sau apasă <b>Start match</b> mai jos și joacă solo cu boți cât aștepți prietenul —
+          invitația îți apare și în meci.</div>
+        </div>
+      </div>
+    </div>
+<div id="userRow">
+      <label for="username">USERNAME</label>
+      <input id="username" type="text" maxlength="16" value="" placeholder="Username" autocomplete="off" spellcheck="false" readonly />
+    </div>
+    <button class="bigbtn" id="startBtn">▶ Start match</button>
+    <div class="controls">
+      <div class="pc-only"><b>W A S D</b> move · <b>Mouse</b> aim · <b>Left click</b> shoot</div>
+      <div class="pc-only"><b>B</b> buy weapons · <b>Right click</b> scope (AWP / SSG 08)</div>
+      <div class="pc-only"><b>1</b> armă · <b>2</b> pistol · <b>3</b> cuțit · <b>4</b> grenadă (apasă iar = următoarea) · <b>5</b> bombă (T) / defuse kit (CT) · <b>E</b> plantează / defusează · <b>R</b> reload</div>
+      <div class="pc-only">Sloturile <b>1–5</b> sus în colț · <b>radar</b> sus stânga · <b>B</b> cumpără doar din spawn, primele 20s</div>
+      <div class="pc-only"><b>Z</b> radio, apoi <b>1</b> Follow me · <b>2</b> Go go go · <b>3</b> Hold · <b>4</b> Go A · <b>5</b> Go B · <b>6</b> Need backup — boții se împart pe lane-uri</div>
+      <div class="pc-only"><b>Shift</b> sprint · <b>Space</b> jump (spread mare!) · <b>C</b> crouch · <b>F</b> inspect armă / cuțit · <b>Esc</b> pause</div>
+      <div class="pc-only"><b>Bunny hop</b>: cuțit în mână + ține <b>Space</b> apăsat + A/D și mouse = viteză · <b>Tab</b> scoreboard</div>
+      <div class="pc-only"><b>Zeus</b>: cumpără-l, apoi <b>3 de două ori</b> · charge <b>15s</b> · <b>AWP/SSG no-scope</b>: fără țintă, glonțul zboară în sus</div>
+      <div class="touch-only"><b>Telefon întins (landscape):</b> stick stânga mișcare, trage pe ecran ca să țintești</div>
+      <div class="touch-only"><b>Telefon:</b> ține <b>FIRE</b> ca să tragi și <b>mișcă degetul pe FIRE / ecran</b> ca să țintești în același timp</div>
+      <div class="touch-only">Apasă sloturile <b>1–5</b> sus în colț · <b>4</b> de mai multe ori = altă grenadă · <b>$</b> cumpără doar din spawn</div>
+      <div class="touch-only"><b>Apasă pe radar</b> = radio: <b>Follow me</b>, Go go go, Hold, Go A, Go B, Need backup</div>
+      <div class="touch-only"><b>INSPECT</b> = îți arăți arma / cuțitul Butterfly (pe laptop: <b>F</b>)</div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="pauseOverlay">
+  <div class="card">
+    <div class="kicker">PAUSED</div>
+    <h1 style="font-size:clamp(30px,7vw,44px)">Take a breath</h1>
+    <p class="mission" id="pauseInfo">Match paused.</p>
+    <button class="bigbtn" id="resumeBtn">▶ Resume</button>
+    <button class="ghostbtn" id="quitBtn">Quit to menu</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="endOverlay">
+  <div class="card">
+    <div class="kicker" id="endKicker">MATCH OVER</div>
+    <h1 id="endTitle" style="font-size:clamp(34px,8vw,54px)">VICTORY</h1>
+    <p class="mission" id="endSub">You beat the bots.</p>
+    <div id="endStats">
+      <div class="st"><div class="v" id="stKills">0</div><div class="l">KILLS</div></div>
+      <div class="st"><div class="v" id="stHead">0</div><div class="l">HEADSHOTS</div></div>
+      <div class="st"><div class="v" id="stAcc">0%</div><div class="l">ACCURACY</div></div>
+      <div class="st"><div class="v" id="stScore">0–0</div><div class="l">ROUNDS</div></div>
+    </div>
+    <button class="bigbtn" id="againBtn">▶ Play again</button>
+    <button class="ghostbtn" id="menuBtn">Change map / difficulty</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="scoreOverlay">
+  <div class="card" id="scoreCard">
+    <h2 id="scoreTitle">Scoreboard</h2>
+    <div id="scoreBody"></div>
+    <p class="mission" style="margin:10px 0 0;font-size:12px">Ține <b>Tab</b> apăsat în meci ca să vezi scorul.</p>
+  </div>
+</div>
+
+<div id="rotateOverlay" role="alertdialog" aria-label="Întoarce telefonul">
+  <div class="rotateCard">
+    <div class="phoneIcon" aria-hidden="true"></div>
+    <h2>Întoarce telefonul</h2>
+    <p>Jocul se joacă <b>întins, pe orizontală</b> — ca pe laptop, nu în picioare.</p>
+    <button type="button" id="rotateBtn">▶ Întinde jocul · ecran complet</button>
+    <p class="rotateSub">Dacă nu se întoarce singur, rotește telefonul cu mâna. Meciul te așteaptă, e pus pe pauză.</p>
+  </div>
+</div>
+
+
+
+<div class="overlay" id="authOverlay">
+  <div class="card authCard">
+    <div class="kicker">MULTIPLAYER ONLINE · DUEL CU PRIETENUL</div>
+    <h1>Counter<br>Strike <span class="three">3</span></h1>
+    <div class="tagline">ACELAȘI JOC · <b>ONLINE</b> · 1v1 ȘI 5v5</div>
+    <div id="authBox">
+      <a id="googleBtn" class="bigbtn googleBtn" href="/api/auth/google">Continuă cu Google</a>
+      <div class="mpOr">sau cu email + parolă</div>
+      <input id="authEmail" type="email" placeholder="Email" autocomplete="email">
+      <input id="authPassword" type="password" placeholder="Parolă (minim 6 caractere)" autocomplete="current-password">
+      <div class="mpRow">
+        <button type="button" class="mpBtn" id="loginBtn">LOGIN</button>
+        <button type="button" class="mpBtn alt" id="registerBtn">CONT NOU</button>
+      </div>
+      <p id="authMsg" class="mpMsg"></p>
+    </div>
+    <div id="usernameBox" class="hidden">
+      <p class="mission">Alege-ți <b>username-ul unic și permanent</b>: dacă e luat, alegi altul.
+      După ce l-ai ales nu se mai poate schimba și rămâne același pe orice dispozitiv.</p>
+      <input id="usernameInput" maxlength="16" placeholder="Username (3-16, litere/cifre/_)">
+      <button type="button" class="bigbtn" id="claimBtn">CONFIRMĂ USERNAME</button>
+      <p id="usernameMsg" class="mpMsg"></p>
+    </div>
+  </div>
+</div>
+<div id="invitePopup" class="hidden">
+  <div class="inviteCard">
+    <h3>🔔 INVITAȚIE PRIMITĂ</h3>
+    <p id="inviteText"></p>
+    <div class="mpRow">
+      <button type="button" class="mpBtn accept" id="acceptBtn">✓ ACCEPT</button>
+      <button type="button" class="mpBtn decline" id="declineBtn">✕ DECLINE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict"; window.__cs3Booted=false;
+window.addEventListener("error",function(e){ if(window.__cs3Booted){console.warn("CS3 recovered:",e.message);return;}
+ var b=document.getElementById("errBox"); if(b){b.style.display="block";b.textContent="Something broke: "+(e.message||"unknown")+" — reload the page to retry.";} });
+window.addEventListener("unhandledrejection",function(e){e.preventDefault();});
+</script>
+<script src="three.min.js"></script>
 <script src="game.js"></script>
+<script src="mp.js"></script>
 </body>
 </html>
