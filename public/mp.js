@@ -12,6 +12,7 @@ var remoteTarget = null, mirrorTargets = { bots: [], mates: [] };
 var lastOppTakeover = -1, suppressFeed = false;
 var seenEvents = {}, evCounter = 0, pollBusy = false;
 var remoteDeadRound = -1; /* death latch: no revive until next round */
+var matchStartedAt = 0, oppGoneWarned = false;
 var incomingQueue = [], incomingBusy = false;
 window.__mpOppTakeover = -1;
 
@@ -144,6 +145,7 @@ function startMpMatch(view) {
     mySide: view.players[account.username].side
   };
   since = view.eventSeq || 0; queue = []; lastSnapRound = 0;
+  matchStartedAt = Date.now(); oppGoneWarned = false;
   seenEvents = {}; incomingQueue = []; remoteDeadRound = -1;
   window.__mpActive = true;
   CS3.setMapDiffMode(view.map, view.difficulty, view.mode);
@@ -245,7 +247,19 @@ function applyMatchView(view) {
     incomingQueue.push(ev);
   });
   drainIncoming();
-  var oppState = view.players[match.opp] && view.players[match.opp].state;
+  var oppSlot = view.players[match.opp];
+  if (oppSlot && view.now && Date.now() - matchStartedAt > 15000) {
+    var silentMs = view.now - (oppSlot.lastSeen || 0);
+    if (silentMs > 12000 && !oppGoneWarned) {
+      oppGoneWarned = true;
+      CS3.showToast("⚠️ " + match.opp + " s-a deconectat (nu mai răspunde). " +
+        (match.host ? "Poți aștepta sau ieși la meniu." : "Hostul a plecat — meciul nu mai avansează, ieși la meniu."));
+    } else if (silentMs <= 12000 && oppGoneWarned) {
+      oppGoneWarned = false;
+      CS3.showToast("✅ " + match.opp + " s-a reconectat.");
+    }
+  }
+  var oppState = oppSlot && oppSlot.state;
   if (oppState) {
     remoteTarget = { x: oppState.x, z: oppState.z, yaw: oppState.yaw, y: oppState.y || 0 };
     var r = CS3.remoteBot;
@@ -431,6 +445,9 @@ function safeFeedHtml(html) {
       return m ? '<span class="' + m[1] + '">' : "<span>";
     }).slice(0, 400);
 }
+window.__mpOnRadio = function (n) {
+  if (match && !match.host) q({ type: "radio", data: { n: n } });
+};
 window.__mpOnPlant = function (site) {
   if (match && !match.host)
     q({ type: "plant", data: { site: site.name,
@@ -515,6 +532,8 @@ function handleEvent(ev) {
       CS3.bomb.state = "defused"; CS3.bombMesh.visible = false;
       CS3.endRound("bots", "BOMB DEFUSED", match.opp.toUpperCase() + " A DEFUSAT BOMBA");
     }
+  } else if (ev.type === "radio" && match.host) {
+    if (CS3.applyRemoteRadio && ev.data) CS3.applyRemoteRadio(ev.data.n);
   } else if (ev.type === "flash") {
     var fo = $("flashOverlay");
     if (fo) { fo.style.transition = "none"; fo.style.opacity = 0.92;

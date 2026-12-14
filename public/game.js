@@ -2827,6 +2827,9 @@ function giveRadioOrder(n) {
   initAudio();
   tone(1250, 0.07, 0.12, "square"); tone(1600, 0.07, 0.1, "square", 0.08);
   radioFeedMsg(game.username, cmd.label, "rwho");
+  /* online guest: your mates are simulated by the host, so the order
+     must travel to him or it does nothing */
+  if (window.__mpOnRadio) window.__mpOnRadio(n);
   var alive = radioMates();
   var total = mates.filter(function (m) { return m.active && !isControlled(m); }).length;
   if (!alive.length) {
@@ -4122,6 +4125,11 @@ function updateBot(bot, dt) {
            delay, or rotate to the other site — per bot, per round */
         var lane = bot.laneDef || laneDefs()[0];
         var dest = lane.enemyHold, face = lane.enemyFace;
+        if (bot.mpOrder && bot.mpDest) { /* guest radio order */
+          dest = bot.mpDest; face = bot.mpDest;
+          if (bot.mpOrder === "follow" || bot.mpOrder === "regroup")
+            dest = { x: remoteBot.group.position.x, z: remoteBot.group.position.z };
+        }
         if (bot.role === "push" && bot.aiT > bot.pushDelay) {
           dest = lane.enemyPush; face = lane.enemyPushFace; speedMul = 1.08;
         } else if (bot.role === "rotate" && bot.aiT > bot.rotateAt &&
@@ -4822,6 +4830,40 @@ window.addEventListener("orientationchange", function () {
 if (window.visualViewport) window.visualViewport.addEventListener("resize", handleResize);
 document.addEventListener("fullscreenchange", function () { setTimeout(handleResize, 60); });
 
+/* Host side of guest radio: guest mates are this client's enemy bots.
+   Apply the order to them (route/hold/follow the guest model). */
+function applyRemoteRadio(n) {
+  var cmd = RADIO_CMDS[n];
+  if (!cmd) return;
+  var alive = bots.filter(function (b) { return b.active && b.alive && !b.mpControlled; });
+  if (!alive.length) return;
+  var rp = remoteBot.group.position;
+  var rushSite = Math.hypot(SITES[0].x - rp.x, SITES[0].z - rp.z) <
+                 Math.hypot(SITES[1].x - rp.x, SITES[1].z - rp.z) ? 0 : 1;
+  var siteIdx = cmd.key === "goA" ? 0 : cmd.key === "goB" ? 1 : rushSite;
+  var siteLanes = laneDefs().filter(function (l) { return l.site === siteIdx; });
+  var laneOrder = shuffledIdx(siteLanes.length);
+  alive.forEach(function (b, idx) {
+    b.mpOrder = cmd.key; b.path = []; b.pathIdx = 0; b.repath = 0;
+    b.speedMul = cmd.key === "rush" ? 1.45 : 1;
+    if (cmd.key === "hold") {
+      b.mpDest = { x: b.group.position.x, z: b.group.position.z };
+      b.route = [{ x: b.mpDest.x, z: b.mpDest.z }]; b.routeIdx = 0;
+    } else if (cmd.key === "follow" || cmd.key === "regroup") {
+      b.mpDest = { x: rp.x, z: rp.z };
+      b.route = [{ x: rp.x, z: rp.z }]; b.routeIdx = 0;
+    } else if (!isCT()) { /* guest is CT: his bots retake the site */
+      var st = SITES[siteIdx], so = SITE_OFFS[idx % SITE_OFFS.length];
+      b.mpDest = { x: st.x + so[0], z: st.z + so[1] };
+      b.route = [{ x: b.mpDest.x, z: b.mpDest.z }]; b.routeIdx = 0;
+    } else { /* guest is T: his bots split across the site lanes */
+      var lane = siteLanes[laneOrder[idx % siteLanes.length]];
+      b.laneDef = lane; b.mpDest = null;
+      b.route = routeToSite(b, lane); b.routeIdx = 0;
+    }
+  });
+  radioFeedMsg(remoteBot.name, cmd.label, "rwho");
+}
 /* ===== Multiplayer bridge (online version = this same game) ===== */
 window.CS3 = {
   game:game, player:player, bots:bots, mates:mates, remoteBot:remoteBot,
@@ -4832,7 +4874,7 @@ window.CS3 = {
   damagePlayer:damagePlayer, damageMate:damageMate, killBot:killBot,
   plantBombAt:plantBombAt, explodeBomb:explodeBomb, drawBar:drawBar,
   showBanner:showBanner, showToast:showToast, killfeed:killfeed,
-  updateHUD:updateHUD, isCT:isCT, siteAt:siteAt, SITES:function(){return SITES;},
+  updateHUD:updateHUD, isCT:isCT, applyRemoteRadio:applyRemoteRadio, siteAt:siteAt, SITES:function(){return SITES;},
   spawns:function(){return {T:T_SPAWN, CT:CT_SPAWN};},
   setMapDiffMode:function(map,diff,mode){
     game.map = map==="mirage"?"mirage":"dust2";

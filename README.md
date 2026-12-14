@@ -1,5 +1,18 @@
 # Counter Strike 3 — Multiplayer (gratis, pe Vercel)
 
+> ## 🔍 UPDATE QA — verificat tot cu mai multe conturi de test
+> - Invitațiile dublate nu se mai creează; invitațiile pending expiră după 5 minute.
+> - Radio-ul oaspetelui (Z + 1-6 / tap radar) ajunge acum la boții simulați
+>   de host — ordinele Follow/Hold/Go A/Go B/Rush/Need backup funcționează
+>   și pentru oaspete în 5v5, nu doar pentru host.
+> - Dacă prietenul se deconectează, primești avertisment pe ecran
+>   (și mesaj când se reconectează).
+> - Evenimentele necunoscute sunt respinse de server; snapshot-ul hostului
+>   are limită de mărime.
+> - Test nou `test/e2e-match.mjs`: 4 conturi, meci simulat pe mai multe
+>   runde (freeze, damage în trepte, headshot, respawn, plant/defuse,
+>   takeover, assist, radio, deconectare).
+
 > ## 🩹 UPDATE — damage desync reparat + freeze time
 > - Un glonț = **un singur hit**: evenimentele au ID unic, duplicatele
 >   (poll-uri suprapuse/reîncercări) sunt ignorate pe server ȘI pe client.
