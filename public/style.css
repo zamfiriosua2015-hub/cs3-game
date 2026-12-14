@@ -25,7 +25,6 @@
   #midbox { padding:5px 12px; text-align:center; border-left:1px solid rgba(255,255,255,.14); border-right:1px solid rgba(255,255,255,.14); }
   #timer { font-size:20px; font-weight:800; line-height:1.1; }
   #roundLabel { font-size:10px; letter-spacing:.14em; color:#b9c4cf; font-weight:700; white-space:nowrap; }
-  #alivePips { display:flex; gap:4px; justify-content:center; margin-top:3px; }
   .pip { width:14px; height:5px; background:#5ea8e8; transform:skewX(-18deg); }
   .pip.dead { background:rgba(255,255,255,.18); }
 
@@ -160,6 +159,7 @@
   #killfeed { position:absolute; top:calc(72px + env(safe-area-inset-top,0px)); right:10px; text-align:right; font-size:13px; font-weight:700; }
   #killfeed div { background:rgba(8,12,16,.55); border-right:3px solid #5ea8e8; padding:4px 9px; margin-bottom:4px; animation:kf .18s ease-out; }
   #killfeed .you { color:#ff6b5e; } #killfeed .bot { color:#7db3e8; } #killfeed .hs { color:#ffd34d; }
+  #killfeed .assist { color:#9fe8a8; font-weight:900; }
   @keyframes kf { from { transform:translateX(24px); opacity:0; } to { transform:none; opacity:1; } }
 
   #vitals { position:absolute; left:14px; bottom:calc(118px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))); width:252px; padding:8px 11px; }
@@ -363,6 +363,7 @@
   .scoreTable td { padding:5px 6px; border-top:1px solid rgba(255,255,255,.1); font-variant-numeric:tabular-nums; }
   .scoreTable .teamYou { color:#ff6b5e; } .scoreTable .teamBots { color:#7db3e8; }
   .scoreTable .dead { opacity:.45; }
+  .scoreTable tr.controlled td { background:rgba(222,155,53,.22); }
   .mapRow { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-bottom:10px; }
   .mapBtn {
     appearance:none; border:2px solid rgba(255,255,255,.2); background:rgba(255,255,255,.05);
@@ -450,6 +451,95 @@
   #buyHint { font-size:11.5px; color:#9fb0be; font-weight:700; margin-top:9px; text-align:center; }
   @media (max-width:820px) { #buyGrid { grid-template-columns:1fr 1fr; } }
   @media (max-width:480px) { #buyGrid { grid-template-columns:1fr; } }
+  /* ---------- alive bar (top centre) + bot takeover ---------- */
+  #aliveBar {
+    position:absolute; top:calc(66px + env(safe-area-inset-top,0px)); left:50%;
+    transform:translateX(-50%); width:min(600px,58vw); z-index:6;
+    padding:4px 6px; pointer-events:none;
+  }
+  .aliveRow { display:flex; align-items:center; gap:4px; }
+  .aliveRow + .aliveRow { margin-top:3px; }
+  .aliveLbl { flex:0 0 30px; text-align:right; font-size:10px; font-weight:900;
+    letter-spacing:.14em; color:#ffd9ae; }
+  .achip {
+    flex:1 1 0; min-width:0; max-width:104px; padding:2px 6px 3px;
+    font-size:11px; font-weight:800; line-height:1.15; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; color:#fff;
+    background:rgba(224,35,28,.34); border:1px solid rgba(255,138,125,.65);
+  }
+  .achip.enemy { background:rgba(30,111,217,.34); border-color:rgba(143,192,242,.65); }
+  body.ct-side .achip { background:rgba(30,111,217,.34); border-color:rgba(143,192,242,.65); }
+  body.ct-side .achip.enemy { background:rgba(224,35,28,.34); border-color:rgba(255,138,125,.65); }
+  .achip .ahp { display:block; height:3px; margin-top:2px; background:#57d977; }
+  .achip.dead { opacity:.36; filter:grayscale(1); }
+  .achip.dead .aname { text-decoration:line-through; }
+  .achip.dead .ahp { background:rgba(255,255,255,.25); }
+  .achip.you { border-color:#57ff8a; box-shadow:0 0 0 1px #57ff8a inset; }
+  .achip.controlled { background:rgba(222,155,53,.55); border-color:#ffd34d;
+    box-shadow:0 0 0 1px #ffd34d inset, 0 0 12px rgba(222,155,53,.55); color:#fff8e6; }
+  .achip.spectating { border-color:#fff; box-shadow:0 0 0 1px #fff inset; }
+  #bombStatus { top:calc(122px + env(safe-area-inset-top,0px)); }
+  #buyChip { top:calc(122px + env(safe-area-inset-top,0px)); }
+  #toast { bottom:37%; }
+  #takeoverPrompt {
+    position:absolute; left:50%; bottom:23%; transform:translateX(-50%);
+    display:none; align-items:stretch; gap:6px; z-index:9; pointer-events:auto;
+    width:min(560px,86vw);
+  }
+  #takeoverPrompt.on { display:flex; }
+  #takeoverBtn {
+    flex:1; appearance:none; font-family:inherit; cursor:pointer; text-align:center;
+    padding:13px 16px 11px; color:#16100a; touch-action:none;
+    background:linear-gradient(180deg,#ffd34d,#de9b35);
+    border:2px solid #fff0b3; border-radius:6px;
+    box-shadow:0 8px 28px rgba(0,0,0,.55);
+    animation:takeoverPulse 1.15s ease-in-out infinite;
+  }
+  #takeoverBtn:active { filter:brightness(1.12); }
+  #takeoverTitle { display:block; font-size:clamp(18px,3.4vw,25px); font-weight:900;
+    letter-spacing:.02em; line-height:1.1; }
+  #takeoverSub { display:block; margin-top:3px; font-size:12.5px; font-weight:800;
+    color:#4a3208; line-height:1.3; }
+  #spectateNextBtn {
+    flex:0 0 52px; appearance:none; font-family:inherit; cursor:pointer;
+    font-size:26px; font-weight:900; color:#fff; touch-action:none;
+    background:rgba(8,12,16,.72); border:2px solid rgba(255,255,255,.45);
+    border-radius:6px;
+  }
+  #spectateNextBtn:active { background:rgba(222,155,53,.55); }
+  @keyframes takeoverPulse {
+    0%,100% { box-shadow:0 8px 28px rgba(0,0,0,.55), 0 0 0 0 rgba(255,211,77,.55); }
+    50% { box-shadow:0 8px 28px rgba(0,0,0,.55), 0 0 0 7px rgba(255,211,77,0); }
+  }
+  @media (prefers-reduced-motion:reduce) { #takeoverBtn { animation:none; } }
+  #controlChip {
+    position:absolute; left:50%; transform:translateX(-50%);
+    bottom:calc(52px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    display:none; z-index:8; pointer-events:none; white-space:nowrap;
+    padding:6px 14px; font-size:13px; font-weight:900; letter-spacing:.04em;
+    color:#fff8e6; background:rgba(74,50,8,.78); border:1px solid #ffd34d;
+  }
+  #controlChip.on { display:block; }
+  @media (pointer:coarse) and (orientation:landscape) {
+    #aliveBar { top:calc(54px + env(safe-area-inset-top,0px)); width:min(520px,52vw); padding:3px 5px; }
+    .aliveLbl { flex-basis:24px; font-size:8.5px; }
+    .achip { font-size:9.5px; padding:1px 4px 2px; }
+    #bombStatus { top:calc(100px + env(safe-area-inset-top,0px)); }
+    #buyChip { top:calc(100px + env(safe-area-inset-top,0px)); }
+    #takeoverPrompt { bottom:29%; width:min(520px,56vw); }
+    #takeoverBtn { padding:10px 12px 8px; }
+    #takeoverTitle { font-size:19px; }
+    #takeoverSub { font-size:11px; }
+    #controlChip { bottom:calc(128px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      font-size:11.5px; padding:5px 10px; }
+  }
+  @media (max-width:560px) {
+    #aliveBar { top:calc(58px + env(safe-area-inset-top,0px)); width:calc(100vw - 16px); }
+    .achip { font-size:9.5px; padding:1px 4px 2px; }
+    #bombStatus { top:calc(112px + env(safe-area-inset-top,0px)); }
+    #buyChip { top:calc(112px + env(safe-area-inset-top,0px)); }
+    #controlChip { white-space:normal; text-align:center; width:min(420px,88vw); }
+  }
   #errBox {
     position:fixed; left:10px; right:10px; top:10px; z-index:99; display:none;
     background:#5c130c; color:#ffd9d2; border:1px solid #e8452c; padding:10px 12px; font-size:13px; font-weight:700;
@@ -527,7 +617,6 @@
     #midbox { padding:3px 9px; }
     #timer { font-size:16px; }
     #roundLabel { font-size:8.5px; }
-    #alivePips { margin-top:2px; }
     .pip { width:11px; height:4px; }
     #sysBtns { top:calc(6px + env(safe-area-inset-top,0px));
       left:calc(10px + env(safe-area-inset-left,0px)); right:auto; }
@@ -631,4 +720,129 @@
     #buyFoot { margin-top:9px; position:sticky; bottom:-10px; z-index:2;
       background:rgba(10,14,19,.96); padding:7px 0 3px; }
     #buyHint { font-size:10.5px; margin-top:6px; }
+  }
+  /* ---------- phone landscape HUD: no overlaps, HP always visible ----------
+     Browser chrome eats height on phones, so the top strip is split
+     into three lanes (system buttons | score + alive bar | slots),
+     the radar shrinks under the buttons, and HP/armor/money + ammo
+     sit in the free bottom strip beside the thumbs — never under
+     the radar, never over the slots or the score. */
+  @media (pointer:coarse) and (orientation:landscape) {
+    #sysBtns { top:calc(6px + env(safe-area-inset-top,0px));
+      left:calc(8px + env(safe-area-inset-left,0px)); gap:4px; }
+    .sysbtn { width:34px; height:34px; font-size:13px; }
+    #topbar { top:calc(6px + env(safe-area-inset-top,0px));
+      width:min(308px,34vw); }
+    #topbar .side { min-width:42px; padding:3px 6px; }
+    #topbar .side .lbl { font-size:8px; letter-spacing:.14em; }
+    #topbar .side .num { font-size:18px; }
+    #midbox { flex:1; min-width:0; padding:3px 6px; }
+    #timer { font-size:16px; }
+    #roundLabel { font-size:7.5px; letter-spacing:.06em;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #aliveBar { top:calc(48px + env(safe-area-inset-top,0px));
+      width:min(430px,44vw); padding:3px 5px; }
+    .aliveLbl { flex-basis:22px; font-size:8px; }
+    .achip { font-size:9px; padding:1px 4px 2px; }
+    #slots { top:calc(6px + env(safe-area-inset-top,0px));
+      right:calc(8px + env(safe-area-inset-right,0px)); gap:3px; }
+    .slot { width:42px; min-height:40px; padding:2px 4px 3px; }
+    .slot .snum { font-size:12px; }
+    .slot .sname { font-size:8.5px; }
+    .slot .ssub { display:none; }
+    #radar { width:78px; height:78px;
+      top:calc(46px + env(safe-area-inset-top,0px));
+      left:calc(8px + env(safe-area-inset-left,0px)); }
+    #radarHint { top:calc(126px + env(safe-area-inset-top,0px));
+      left:calc(8px + env(safe-area-inset-left,0px));
+      width:78px; font-size:7.5px; }
+    #buyChip { top:calc(142px + env(safe-area-inset-top,0px));
+      left:calc(8px + env(safe-area-inset-left,0px));
+      font-size:9.5px; padding:3px 7px; }
+    #bombStatus { top:calc(92px + env(safe-area-inset-top,0px));
+      width:min(500px,52vw); white-space:normal; text-align:center;
+      font-size:10.5px; line-height:1.3; padding:4px 10px; }
+    #killfeed { top:calc(52px + env(safe-area-inset-top,0px));
+      right:calc(8px + env(safe-area-inset-right,0px));
+      max-width:22vw; font-size:10.5px; }
+    #banner { top:24%; }
+    #bannerTitle { font-size:clamp(24px,8vh,40px); }
+    #bannerSub { font-size:11px; letter-spacing:.14em; }
+    #toast { bottom:42%; font-size:12px; max-width:72vw;
+      white-space:normal; text-align:center; }
+    #plantBar { bottom:38%; width:min(300px,42vw); }
+    #radioMenu { top:calc(46px + env(safe-area-inset-top,0px));
+      left:calc(94px + env(safe-area-inset-left,0px));
+      width:min(360px,52vw); }
+    #radioFeed { bottom:calc(168px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:min(380px,46vw); font-size:11px; }
+    /* bottom strip: joystick | HP/armor/money | ammo | thumb buttons */
+    #joyBase { left:calc(14px + env(safe-area-inset-left,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:104px; height:104px; }
+    #joyKnob { width:46px; height:46px; }
+    #vitals { left:calc(128px + env(safe-area-inset-left,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:196px; padding:5px 9px; z-index:7; }
+    #vitals .row { gap:10px; }
+    #vitals .lbl { font-size:8px; letter-spacing:.16em; }
+    #healthNum { font-size:23px; }
+    #armorWrap { font-size:13px; }
+    #moneyNum { font-size:14px; }
+    #healthBar { margin-top:3px; height:5px; }
+    #ammoBox { right:calc(232px + env(safe-area-inset-right,0px));
+      bottom:calc(74px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:106px; padding:4px 8px; z-index:7; }
+    #ammoNum { font-size:23px; }
+    #ammoBox .lbl { font-size:8px; letter-spacing:.1em;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #reloadMsg { font-size:9.5px; min-height:12px; }
+    #nadeInfo { font-size:9px; min-height:11px;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #fireBtn { right:calc(14px + env(safe-area-inset-right,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:84px; height:84px; font-size:15px; }
+    #jumpBtn { right:calc(108px + env(safe-area-inset-right,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:9.5px; }
+    #crouchBtn { left:auto; right:calc(168px + env(safe-area-inset-right,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:9px; }
+    #inspectBtn { right:calc(228px + env(safe-area-inset-right,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:8px; }
+    #reloadBtn { right:calc(22px + env(safe-area-inset-right,0px));
+      bottom:calc(106px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:9px; }
+    #scopeBtn { right:calc(84px + env(safe-area-inset-right,0px));
+      bottom:calc(100px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:9px; }
+    #plantBtn { left:auto; right:calc(146px + env(safe-area-inset-right,0px));
+      bottom:calc(82px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      width:52px; height:52px; font-size:9px; }
+    #takeoverPrompt { bottom:25%; width:min(500px,52vw); }
+    /* while spectating, the big INTRĂ prompt owns the centre:
+       hide the ammo plate under it instead of stacking them */
+    body.spectating #ammoBox { opacity:0; pointer-events:none; }
+    #takeoverBtn { padding:10px 12px 8px; }
+    #takeoverTitle { font-size:18px; }
+    #takeoverSub { font-size:10.5px; }
+    #spectateNextBtn { flex-basis:46px; }
+    #controlChip { bottom:calc(148px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      font-size:11px; padding:5px 10px; max-width:64vw;
+      white-space:normal; text-align:center; }
+  }
+  /* very short landscape (browser chrome showing): drop the round
+     label + radar hint, shrink the top strip further */
+  @media (pointer:coarse) and (orientation:landscape) and (max-height:430px) {
+    #roundLabel { display:none; }
+    #topbar .side .num { font-size:16px; }
+    #timer { font-size:15px; }
+    #aliveBar { top:calc(42px + env(safe-area-inset-top,0px)); }
+    #bombStatus { top:calc(98px + env(safe-area-inset-top,0px)); }
+    #radarHint { display:none; }
+    #buyChip { top:calc(128px + env(safe-area-inset-top,0px)); }
+    /* below alive bar + bomb status, above the takeover prompt */
+    #banner { top:calc(126px + env(safe-area-inset-top,0px)); }
+    #bannerTitle { font-size:clamp(22px,7vh,34px); }
   }

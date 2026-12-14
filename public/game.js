@@ -1,5 +1,5 @@
 
-/* ================= Counter Strike 3 — bots only, offline ================= */
+/* ================= Counter Strike 3 — offline game + online bridge ================= */
 (function () {
 "use strict";
 var $ = function (id) { return document.getElementById(id); };
@@ -1063,7 +1063,9 @@ function makeBot(i, team) {
   var bot = {
     i:i, team:team || "enemy",
     name:(team === "mate" ? MATE_NAMES[i % 4] : BOT_NAMES[i % 5]),
-    kills:0, deaths:0, money:800, lane:0, plantT:0,
+    kills:0, deaths:0, assists:0, money:800, lane:0, plantT:0,
+    armor:0, inv:null, mags:null, diedLast:false,
+    dmgBy:{}, flashBy:null, flashAt:-99,
     group:g, legL:legL, legR:legR, armL:armL, armR:armR,
     flash:flash, barCanvas:barCanvas, barTex:barTex, bar:bar, blindMark:blindMark,
     mats:{ uniform:uniform, scarf:scarfMat, scarfDark:scarfDark, helmet:helmetMat },
@@ -1120,7 +1122,7 @@ var game = {
   diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:20,
   matchType:"5v5", username:"Player", side:"T",
   round:1, scoreYou:0, scoreBots:0, timer:ROUND_TIME, phaseT:0, lossStreak:0,
-  kills:0, deaths:0, headshots:0, shots:0, hits:0, time:0
+  kills:0, deaths:0, assists:0, headshots:0, shots:0, hits:0, time:0
 };
 var player = {
   pos:new THREE.Vector3(0, 0, 24), vel:new THREE.Vector3(),
@@ -1128,6 +1130,93 @@ var player = {
   hp:100, armor:100, alive:true, crouch:false, bobPhase:0, shake:0
 };
 var weapon = { ammo:20, mag:20, reloading:0, nextShot:0, recoil:0, firing:false, spray:0 };
+/* ---------- bot takeover (CS2-style) ----------
+   You die in 5v5 -> you spectate a living teammate -> E (or tap the
+   prompt) puts you INSIDE that bot for the rest of the round: its
+   position, health, armor, weapons and money. Kills / plant / defuse /
+   round money earned in there are the BOT's; your own account stays
+   dead, so next round you come back with your own money and loadout
+   exactly as if you had stayed dead, and the bot keeps its weapon
+   and money. Die in that body and you spectate the next teammate. */
+var takeover = { active:false, mate:null, spectate:null,
+                 ownInv:null, ownMags:null, ownArmor:0, eBlock:false };
+function ownAlive() { return player.alive && !takeover.active; }
+function ownMoney() {
+  return takeover.active && takeover.ownInv ? takeover.ownInv.money : inv.money;
+}
+function isControlled(m) { return takeover.active && takeover.mate === m; }
+function livingMates() {
+  return mates.filter(function (m) { return m.active && m.alive; });
+}
+/* ---------- assists (CS2-style) ----------
+   Deal 40+ HP to an enemy (or flash him) and a teammate finishes
+   him within 12s: killfeed "Killer + Assister", assist count in the
+   scoreboard and +$50 to the assister. Identity is the BODY: damage
+   you deal inside a bot assists for that bot, damage you dealt in
+   your own body still assists for you after you take a bot over. */
+var playerDmgBy = {};
+var ASSIST_DMG = 40, ASSIST_WINDOW = 12, ASSIST_MONEY = 50;
+function shooterIdentity() { return takeover.active ? takeover.mate : "player"; }
+function identityKey(who) {
+  return who === "player" ? "player" : who.team + ":" + who.name;
+}
+function identityName(who) {
+  if (who === "player") return game.username;
+  return who.name + (isControlled(who) ? " (tu)" : "");
+}
+function recordDamage(victim, who, dmg) {
+  if (!victim || !who || who === victim || !(dmg > 0)) return;
+  if (!victim.dmgBy) victim.dmgBy = {};
+  var k = identityKey(who);
+  if (!victim.dmgBy[k]) victim.dmgBy[k] = { who:who, dmg:0, last:-99 };
+  victim.dmgBy[k].dmg += dmg;
+  victim.dmgBy[k].last = game.time;
+}
+function recordPlayerDamage(who, dmg) {
+  if (takeover.active) { recordDamage(takeover.mate, who, dmg); return; }
+  if (!who || !(dmg > 0)) return;
+  var k = identityKey(who);
+  if (!playerDmgBy[k]) playerDmgBy[k] = { who:who, dmg:0, last:-99 };
+  playerDmgBy[k].dmg += dmg;
+  playerDmgBy[k].last = game.time;
+}
+function findAssister(dmgBy, killer, victim) {
+  var best = null;
+  if (dmgBy) {
+    Object.keys(dmgBy).forEach(function (k) {
+      var e = dmgBy[k];
+      if (e.who === killer) return;
+      if (e.dmg >= ASSIST_DMG && game.time - e.last <= ASSIST_WINDOW &&
+          (!best || e.dmg > best.dmg)) best = e;
+    });
+  }
+  if (best) return { who:best.who, flash:false };
+  if (victim && victim.flashBy && victim.flashBy !== killer &&
+      victim.blindT > 0)
+    return { who:victim.flashBy, flash:true };
+  return null;
+}
+function awardAssist(info) {
+  if (!info) return "";
+  var who = info.who;
+  if (who === "player") {
+    game.assists++;
+    /* your assist money is yours, even if you are inside a bot now */
+    if (takeover.active && takeover.ownInv)
+      takeover.ownInv.money = clamp(takeover.ownInv.money + ASSIST_MONEY, 0, 16000);
+    else addMoney(ASSIST_MONEY);
+  } else {
+    who.assists = (who.assists || 0) + 1;
+    creditBot(who, ASSIST_MONEY);
+  }
+  return ' + <span class="assist">' + escHtml(identityName(who)) + "</span>" +
+    (info.flash ? ' <span class="hs">FLASH ASSIST</span>' : "") +
+    ' <span style="color:#57d977">+$' + ASSIST_MONEY + " assist</span>";
+}
+function escHtml(t) {
+  return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
 
 /* ---------- CS2 weapons (Terrorist + Counter-Terrorist) ---------- */
 var WEAPONS = {
@@ -1228,7 +1317,82 @@ function curWeapon() {
     recoil:0, move:0.95, kill:0, scope:null };
 }
 function moneyFmt(n) { return "$" + n.toLocaleString("en-US"); }
-function addMoney(n) { inv.money = clamp(inv.money + n, 0, 16000); }
+function addMoney(n) {
+  inv.money = clamp(inv.money + n, 0, 16000);
+  /* while you are inside a bot, every leu you earn is the bot's */
+  if (takeover.active && takeover.mate) takeover.mate.money = inv.money;
+}
+function creditBot(bot, n) {
+  bot.money = clamp((bot.money || 0) + n, 0, 16000);
+  if (bot.inv) bot.inv.money = bot.money;
+}
+/* Teammates carry a real loadout of their own: they auto-buy at round
+   start with their own money, keep their weapon if they survive and
+   lose it if they die — so taking one over means playing with ITS
+   gun, armor and cash, and all of it stays with the bot next round. */
+function newMateInv(m) {
+  var startPistol = isCT() ? "usp" : "glock";
+  return { money:m.money, primary:null, secondary:startPistol,
+           current:startPistol, last:startPistol, helmet:false,
+           zeus:false, zeusReadyAt:0, diedLast:false, defuseKit:false,
+           nades:{ he:0, flash:0, smoke:0, molotov:0, incendiary:0, decoy:0 },
+           selNade:"he" };
+}
+function ensureMateLoadout(m, buyAtRoundStart) {
+  if (!m.inv) { m.inv = newMateInv(m); m.mags = {}; m.armor = 0; }
+  if (m.diedLast) {
+    /* died last round (as AI or with you inside): gear gone, money stays */
+    m.inv = newMateInv(m); m.mags = {}; m.armor = 0; m.diedLast = false;
+  }
+  m.inv.money = m.money;
+  if (!buyAtRoundStart || game.mode !== "playing" || !m.active) return;
+  autoBuyMate(m);
+  m.inv.current = m.inv.primary || m.inv.secondary;
+  m.inv.last = m.inv.secondary;
+  m.mags = {};
+  if (m.inv.primary && WEAPONS[m.inv.primary])
+    m.mags[m.inv.primary] = WEAPONS[m.inv.primary].mag;
+  if (WEAPONS[m.inv.secondary])
+    m.mags[m.inv.secondary] = WEAPONS[m.inv.secondary].mag;
+  m.inv.money = m.money;
+}
+function autoBuyMate(m) {
+  var iv = m.inv;
+  function spend(price) { m.money -= price; }
+  /* one CT always carries the defuse kit if he can afford it, so a
+     takeover defuse can be the fast 5s one */
+  if (isCT() && m.i === 0 && !iv.defuseKit && m.money >= 400) {
+    spend(400); iv.defuseKit = true;
+  }
+  if (m.armor < 100) {
+    if (!iv.helmet && m.money >= 1000) { spend(1000); m.armor = 100; iv.helmet = true; }
+    else if (m.money >= 650) { spend(650); m.armor = 100; }
+  }
+  if (isCT() && !iv.defuseKit && m.money >= 1400) {
+    spend(400); iv.defuseKit = true;
+  }
+  if (!iv.primary) {
+    var pick = null;
+    if (m.i === 2 && m.money >= 4750) pick = "awp";
+    else if (isCT()) {
+      if (m.money >= 2900) pick = "m4a1s";
+      else if (m.money >= 1950) pick = "famas";
+      else if (m.money >= 1250) pick = "mp9";
+    } else {
+      if (m.money >= 2700) pick = "ak47";
+      else if (m.money >= 1800) pick = "galil";
+      else if (m.money >= 1050) pick = "mac10";
+    }
+    if (pick) { spend(WEAPONS[pick].price); iv.primary = pick; }
+  }
+  if (iv.primary && iv.secondary !== "deagle" && m.money >= 1600) {
+    spend(700); iv.secondary = "deagle";
+  }
+  if (!iv.nades.he && m.money >= 900) { spend(300); iv.nades.he = 1; }
+  if (!iv.nades.flash && m.money >= 700) { spend(200); iv.nades.flash = 1; }
+  if (!iv.nades.smoke && m.money >= 1000) { spend(300); iv.nades.smoke = 1; }
+  iv.selNade = iv.nades.he ? "he" : iv.nades.flash ? "flash" : "smoke";
+}
 
 var viewScale = { x:1, y:1, z:1 }, baseGunScale = 1;
 function refreshGunScale() {
@@ -1282,7 +1446,7 @@ var GUN_PALETTES = {
 function applyWeaponView() {
   var w = curWeapon(), cls = w.cls, id = inv.current;
   var isKnife = id === "knife";
-  var inGame = game.mode === "playing" && scopeLevel === 0;
+  var inGame = game.mode === "playing" && scopeLevel === 0 && player.alive;
   knifeMesh.visible = isKnife && inGame;
   grenadeMesh.visible = id === "grenade" && inGame;
   bombHandMesh.visible = id === "bomb" && inGame;
@@ -1339,7 +1503,8 @@ function toggleScope() {
   sfx.click();
 }
 function switchWeapon(id) {
-  if (!id || typeof id !== "string" || id === inv.current || game.mode !== "playing") return false;
+  if (!id || typeof id !== "string" || id === inv.current || game.mode !== "playing" ||
+      !player.alive) return false;
   var ok = id === inv.primary || id === inv.secondary || id === "knife" ||
     (id === "zeus" && inv.zeus) ||
     (id === "grenade" && ownedNades().length > 0) ||
@@ -1365,7 +1530,7 @@ function switchWeapon(id) {
    (press again = next grenade type), 5 bomb. */
 function switchSlot(n) {
   n = parseInt(n, 10);
-  if (!(n >= 1 && n <= 5) || game.mode !== "playing" || buyOpen) return;
+  if (!(n >= 1 && n <= 5) || game.mode !== "playing" || buyOpen || !player.alive) return;
   initAudio();
   if (n === 1) {
     if (inv.primary) switchWeapon(inv.primary);
@@ -1451,13 +1616,18 @@ function inBuyZone() {
   return Math.hypot(player.pos.x - sp.x, player.pos.z - sp.z) <= 7.2;
 }
 function canBuyNow() {
-  return game.mode === "playing" && player.alive && game.buyTimeLeft > 0 &&
+  return game.mode === "playing" && player.alive && !takeover.active &&
+    game.buyTimeLeft > 0 &&
     inBuyZone() && (game.phase === "freeze" || game.phase === "live");
 }
 function openBuy() {
   if (game.mode !== "playing" || buyOpen) return;
   if (!canBuyNow()) {
-    showToast(game.buyTimeLeft <= 0 || game.phase === "roundEnd"
+    showToast(takeover.active
+      ? "Ești în " + takeover.mate.name + " — banii și arma rămân la el"
+      : takeover.spectate
+      ? "Ești mort — apasă E ca să intri în " + takeover.spectate.name
+      : game.buyTimeLeft <= 0 || game.phase === "roundEnd"
       ? "Timpul de cumpărare a expirat"
       : "Cumpără doar din spawn");
     sfx.dry();
@@ -1553,7 +1723,7 @@ function throwGrenade(fromSlot) {
   camera.getWorldDirection(dir);
   mesh.position.copy(camera.position).addScaledVector(dir, 0.5);
   scene.add(mesh);
-  grenades.push({ type:type, mesh:mesh,
+  grenades.push({ type:type, mesh:mesh, owner:shooterIdentity(),
     vel:dir.multiplyScalar(15).add(new THREE.Vector3(0, 3.2, 0)),
     t:0, landed:false });
   sfx.jump();
@@ -1577,7 +1747,7 @@ function throwGrenade(fromSlot) {
   updateHUD();
   return true;
 }
-function explodeHE(pos) {
+function explodeHE(pos, owner) {
   burst(pos, 46, 5.5, 1.4);
   noiseBurst(0.5, 900, 0.7); tone(70, 0.45, 0.5, "triangle", 0, 38);
   muzzleLight.position.copy(pos); muzzleLight.intensity = 5;
@@ -1586,26 +1756,41 @@ function explodeHE(pos) {
     var d = b.group.position.distanceTo(pos);
     if (d < 7.5) {
       var dmg = clamp(105 - d * 13, 8, 105);
+      recordDamage(b, owner || shooterIdentity(), dmg);
       b.hp -= dmg; drawBar(b);
       if (window.__mpOnHit) window.__mpOnHit(b, dmg, false);
       showHitmarker(b.hp <= 0);
-      if (b.hp <= 0) killBot(b, false);
+      if (b.hp <= 0) killBot(b, false,
+        owner && owner !== "player" && !isControlled(owner) ? owner : null);
     }
   });
   var pd = player.pos.distanceTo(pos);
-  if (pd < 5) damagePlayer(clamp(55 - pd * 10, 0, 55), null);
+  if (player.alive && pd < 5) damagePlayer(clamp(55 - pd * 10, 0, 55), null);
 }
-function popFlash(pos) {
-  if (window.__mpOnFlash) window.__mpOnFlash(pos);
+function popFlash(pos, owner) {
+  if (window.__mpOnFlash) window.__mpOnFlash(pos, owner || shooterIdentity());
   burst(pos, 30, 3.5, 1);
+  if (remoteBot.active && remoteBot.alive &&
+      remoteBot.group.position.distanceTo(pos) < 26 &&
+      hasLOS(remoteBot.group.position.x, remoteBot.group.position.z, pos.x, pos.z)) {
+    remoteBot.flashBy = owner || shooterIdentity();
+    remoteBot.flashAt = game.time;
+  }
   tone(2400, 0.25, 0.25, "sine", 0, 900);
   bots.forEach(function (b) {
     if (!b.active || !b.alive) return;
     var d = b.group.position.distanceTo(pos);
-    if (d < 26 && hasLOS(b.group.position.x, b.group.position.z, pos.x, pos.z))
+    if (d < 26 && hasLOS(b.group.position.x, b.group.position.z, pos.x, pos.z)) {
       b.blindT = Math.max(b.blindT, clamp(5.6 - d * 0.07, 2.5, 5));
+      b.flashBy = owner || shooterIdentity();
+      b.flashAt = game.time;
+    }
   });
-  var toFlash = pos.clone().sub(camera.position);
+  var eyePos = takeover.spectate
+    ? new THREE.Vector3(takeover.spectate.group.position.x, 1.65,
+                        takeover.spectate.group.position.z)
+    : camera.position;
+  var toFlash = pos.clone().sub(eyePos);
   var dist = toFlash.length();
   var facing = 0;
   if (dist > 0.1) {
@@ -1613,7 +1798,7 @@ function popFlash(pos) {
     facing = dir.dot(toFlash.normalize());
   }
   if (dist < 26 && facing > 0.15 &&
-      hasLOS(player.pos.x, player.pos.z, pos.x, pos.z))
+      hasLOS(eyePos.x, eyePos.z, pos.x, pos.z))
     flashA = clamp(facing * (1.15 - dist / 30), 0.25, 1);
 }
 function updateGrenades(dt) {
@@ -1629,7 +1814,7 @@ function updateGrenades(dt) {
       if (p.y <= 0.1) {
         p.y = 0.1;
         if (g.type === "molotov" || g.type === "incendiary") {
-          fires.push({ x:p.x, z:p.z, until:game.time + 6, tick:0 });
+          fires.push({ x:p.x, z:p.z, until:game.time + 6, tick:0, owner:g.owner });
           burst(p, 34, 3, 1.6); noiseBurst(0.4, 700, 0.4);
           scene.remove(g.mesh); grenades.splice(i, 1); continue;
         }
@@ -1640,8 +1825,8 @@ function updateGrenades(dt) {
     var fuse = g.type === "he" || g.type === "flash" ? 1.6 : 0.9;
     if ((g.landed && g.t > fuse) || g.t > 2.6) {
       var pos = g.mesh.position.clone(); pos.y = Math.max(pos.y, 0.6);
-      if (g.type === "he") explodeHE(pos);
-      else if (g.type === "flash") popFlash(pos);
+      if (g.type === "he") explodeHE(pos, g.owner);
+      else if (g.type === "flash") popFlash(pos, g.owner);
       else if (g.type === "smoke") {
         var cloud = new THREE.Mesh(new THREE.SphereGeometry(3.1, 14, 10),
           new THREE.MeshLambertMaterial({ color:0x9aa3ab, transparent:true, opacity:0.88 }));
@@ -1652,7 +1837,7 @@ function updateGrenades(dt) {
       } else if (g.type === "decoy") {
         decoy = { x:pos.x, z:pos.z, until:game.time + 10, next:0 };
       } else if (g.type === "molotov" || g.type === "incendiary") {
-        fires.push({ x:pos.x, z:pos.z, until:game.time + 6, tick:0 });
+        fires.push({ x:pos.x, z:pos.z, until:game.time + 6, tick:0, owner:g.owner });
       }
       scene.remove(g.mesh); grenades.splice(i, 1);
     }
@@ -1670,12 +1855,16 @@ function updateGrenades(dt) {
       bots.concat(remoteBot.active ? [remoteBot] : []).forEach(function (b) {
         if (!b.active || !b.alive) return;
         if (Math.hypot(b.group.position.x - fire.x, b.group.position.z - fire.z) < 3.1) {
+          recordDamage(b, fire.owner, 9);
           b.hp -= 9; drawBar(b);
           if (window.__mpOnHit) window.__mpOnHit(b, 9, false);
-          if (b.hp <= 0) killBot(b, false);
+          if (b.hp <= 0) killBot(b, false,
+            fire.owner && fire.owner !== "player" && !isControlled(fire.owner)
+              ? fire.owner : null);
         }
       });
-      if (Math.hypot(player.pos.x - fire.x, player.pos.z - fire.z) < 3.1)
+      if (player.alive &&
+          Math.hypot(player.pos.x - fire.x, player.pos.z - fire.z) < 3.1)
         damagePlayer(6, null);
     }
   }
@@ -1695,8 +1884,26 @@ function updateGrenades(dt) {
 /* ---------- C4 bomb: T plants at A/B, CT defuses ---------- */
 var bomb = { state:"carried", site:null, x:0, z:0, timer:35, plantProgress:0,
              defuseProgress:0, beepT:0, wasPlanted:false, planting:false,
-             carrier:"player", defusingBy:null, playerDefusing:false };
-function playerHasBomb() { return !isCT() && bomb.carrier === "player"; }
+             carrier:"player", defusingBy:null, playerDefusing:false,
+             defuseGraceUntil:0 };
+function playerHasBomb() {
+  if (isCT()) return false;
+  if (takeover.active) return bomb.carrier === takeover.mate;
+  return bomb.carrier === "player" && player.alive;
+}
+function bombCarrierMate() {
+  return bomb.carrier && typeof bomb.carrier === "object" ? bomb.carrier : null;
+}
+/* C4 changes hands when its carrier falls: your death hands it to a
+   teammate, that teammate's death (AI or with you inside) hands it
+   to the next living one — enter him with E and you plant as him. */
+function passBombToMate() {
+  if (isCT() || bomb.state !== "carried") return null;
+  var next = livingMates()[0] || null;
+  mates.forEach(function (m) { m.hasBomb = m === next; });
+  bomb.carrier = next || "player";
+  return next;
+}
 var bombMesh = new THREE.Group();
 (function buildBomb() {
   var body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.3), mat(0x2e3438));
@@ -1726,10 +1933,13 @@ function resetBomb() {
   bomb.plantProgress = 0; bomb.defuseProgress = 0; bomb.beepT = 0;
   bomb.wasPlanted = false; bomb.planting = false;
   bomb.defusingBy = null; bomb.playerDefusing = false;
+  bomb.defuseGraceUntil = 0;
   /* T player carries the C4; as CT an enemy terrorist bot carries it */
   bomb.carrier = isCT() ? "enemy" : "player";
   bombMesh.visible = false;
-  bots.concat(mates).forEach(function (b) { b.defusing = false; b.group.scale.y = 1; });
+  bots.concat(mates).forEach(function (b) {
+    b.defusing = false; b.hasBomb = false; b.group.scale.y = 1;
+  });
 }
 /* the teammate who should defuse: closest living mate — unless you
    are standing on the bomb yourself, then it's your job (hold E) */
@@ -1739,7 +1949,7 @@ function mateDefuser() {
       Math.hypot(player.pos.x - bomb.x, player.pos.z - bomb.z) < 3.5) return null;
   var best = null, bd = 999;
   mates.forEach(function (m) {
-    if (!m.active || !m.alive) return;
+    if (!m.active || !m.alive || isControlled(m)) return;
     var d = Math.hypot(m.group.position.x - bomb.x, m.group.position.z - bomb.z);
     if (d < bd) { bd = d; best = m; }
   });
@@ -1770,9 +1980,11 @@ function updateBombHUD() {
     el.bombStatus.className = "plate";
     el.bombStatus.textContent = "APĂRĂ A/B · TERRORIȘTII VIN CU C4 · KIT: " +
       (inv.defuseKit ? "✓ DEFUSE 5s" : "✗ $400 ÎN SPAWN (B)");
-  } else if (bomb.state === "carried" && !player.alive && matesAlive() > 0) {
+  } else if (bomb.state === "carried" && bombCarrierMate()) {
     el.bombStatus.className = "plate";
-    el.bombStatus.textContent = "COECHIPIERUL ARE C4 · PLANTEAZĂ LA A/B";
+    el.bombStatus.textContent = bombCarrierMate().name.toUpperCase() +
+      " ARE C4 · PLANTEAZĂ LA A/B" +
+      (takeover.spectate === bombCarrierMate() ? " · E = INTRI ÎN EL" : "");
   } else {
     el.bombStatus.style.display = "none";
   }
@@ -1798,16 +2010,18 @@ function plantBombAt(site, x, z, planter) {
   bomb.x = x; bomb.z = z; bomb.timer = 35; bomb.beepT = 0;
   bomb.planting = false; bomb.plantProgress = 0; bomb.defuseProgress = 0;
   bomb.carrier = null; bomb.defusingBy = null; bomb.playerDefusing = false;
-  bots.forEach(function (b) { b.hasBomb = false; b.plantT = 0; });
+  bots.concat(mates).forEach(function (b) { b.hasBomb = false; b.plantT = 0; });
   bombMesh.position.set(bomb.x, 0, bomb.z);
   bombMesh.rotation.y = planter === "player" ? player.yaw : planter.yaw;
   bombMesh.visible = true;
   tone(880, 0.09, 0.2, "square"); tone(880, 0.09, 0.2, "square", 0.16);
   tone(1320, 0.14, 0.22, "square", 0.32);
   var mine = planter === "player" || planter.team === "mate";
-  var who = planter === "player" ? game.username : planter.name;
-  if (planter === "player") addMoney(300);
-  else planter.money = clamp((planter.money || 0) + 300, 0, 16000);
+  var who = planter === "player"
+    ? (takeover.active ? takeover.mate.name + " (tu)" : game.username)
+    : planter.name;
+  if (planter === "player") addMoney(300);   /* in a bot: the bot's $300 */
+  else creditBot(planter, 300);
   if (mine) {
     showBanner("BOMB PLANTED", "SITE " + site.name + " · DEFEND IT · +$300", 2.2, "#ff6a4d");
   } else {
@@ -1847,7 +2061,7 @@ function updateBomb(dt) {
   if (game.mode === "playing" && game.phase === "live" && !buyOpen) {
     if (bomb.state === "carried" && playerHasBomb() && player.alive) {
       var site = siteAt(player.pos.x, player.pos.z);
-      if (site && keys["e"] && player.grounded) {
+      if (site && keys["e"] && !takeover.eBlock && player.grounded) {
         if (inv.current !== "bomb") switchWeapon("bomb");
         bomb.planting = true;
         bomb.plantProgress += dt / 3.2;
@@ -1873,7 +2087,7 @@ function updateBomb(dt) {
       var defuser = null, rate = 0;
       bots.concat(mates).forEach(function (b) { b.defusing = false; });
       if (isCT()) {
-        if (player.alive && keys["e"] && player.grounded &&
+        if (player.alive && keys["e"] && !takeover.eBlock && player.grounded &&
             Math.hypot(player.pos.x - bomb.x, player.pos.z - bomb.z) < 2.3) {
           defuser = "player";
           rate = 1 / (inv.defuseKit ? 5 : 10);
@@ -1906,15 +2120,17 @@ function updateBomb(dt) {
           if (isCT()) {
             if (defuser === "player" && window.__mpOnDefuse) window.__mpOnDefuse();
             if (defuser === "player") addMoney(300);
-            else defuser.money = clamp((defuser.money || 0) + 300, 0, 16000);
+            else creditBot(defuser, 300);
             endRound("you", "BOMB DEFUSED",
-              (defuser === "player" ? "YOU" : defuser.name.toUpperCase()) +
+              (defuser === "player"
+                ? (takeover.active ? takeover.mate.name.toUpperCase() + " (TU)" : "YOU")
+                : defuser.name.toUpperCase()) +
               " DEFUSED · +$300 DEFUSE", 3500);
           } else {
             endRound("bots", "BOMB DEFUSED", defuser.name.toUpperCase() + " SAVED THE SITE");
           }
         }
-      } else {
+      } else if (game.time > (bomb.defuseGraceUntil || 0)) {
         bomb.defuseProgress = 0;
       }
       if (bomb.state === "planted" && bomb.timer <= 0) explodeBomb();
@@ -1925,7 +2141,8 @@ function updateBomb(dt) {
 }
 /* ---------- HUD ---------- */
 var el = {};
-["hud","scoreYou","scoreBots","timer","roundLabel","alivePips","killfeed","healthNum","armorNum",
+["hud","scoreYou","scoreBots","timer","roundLabel","aliveBar","takeoverPrompt","takeoverBtn",
+ "takeoverTitle","takeoverSub","spectateNextBtn","controlChip","killfeed","healthNum","armorNum",
  "healthFill","ammoNum","reloadMsg","banner","bannerTitle","bannerSub","hitmarker","dmgVin","lowHp",
  "crosshair","fpsNum","menu","pauseOverlay","endOverlay","pauseInfo","endKicker","endTitle","endSub",
  "stKills","stHead","stAcc","stScore","joyBase","joyKnob","fireBtn","jumpBtn","reloadBtn","crouchBtn","scopeBtn",
@@ -1940,26 +2157,33 @@ function renderScoreboard() {
     game.matchType === "5v5" ? "5 VS 5" : "SOLO";
   el.scoreTitle.textContent = (MAP_NAMES[game.map] || "") + " · " + modeLabel +
     " · " + game.scoreYou + " — " + game.scoreBots;
-  function row(name, k, d, money, cls, dead) {
-    return '<tr class="' + (dead ? "dead" : "") + '"><td class="' + cls + '">' +
-      name + "</td><td>" + k + "</td><td>" + d + "</td><td>" +
+  function row(name, k, a, d, money, cls, dead, extra) {
+    return '<tr class="' + (dead ? "dead " : "") + (extra || "") +
+      '"><td class="' + cls + '">' + escHtml(name) + "</td><td>" + k +
+      "</td><td>" + a + "</td><td>" + d + "</td><td>" +
       moneyFmt(money) + "</td></tr>";
   }
   var html = '<table class="scoreTable"><tr><th>ECHIPA TA · ' +
-    (isCT() ? "CT · FULAR ALBASTRU" : "T · FULAR ROȘU") + '</th><th>K</th><th>D</th><th>$</th></tr>';
-  html += row(game.username + " (tu)", game.kills, game.deaths, inv.money,
-    "teamYou", !player.alive);
+    (isCT() ? "CT · FULAR ALBASTRU" : "T · FULAR ROȘU") + '</th><th>K</th><th>A</th><th>D</th><th>$</th></tr>';
+  html += row(game.username + (takeover.active ? " (tu · mort)" : " (tu)"),
+    game.kills, game.assists, game.deaths, ownMoney(), "teamYou", !ownAlive());
   mates.forEach(function (m) {
-    if (m.active) html += row(m.name, m.kills, m.deaths, m.money, "teamYou", !m.alive);
+    if (!m.active) return;
+    html += row(m.name + (isControlled(m) ? " (tu acum)"
+                           : takeover.spectate === m ? " (spectate)" : "") +
+                (m.hasBomb && bomb.state === "carried" ? " 💣" : ""),
+      m.kills, m.assists || 0, m.deaths, m.money, "teamYou", !m.alive,
+      isControlled(m) ? "controlled" : "");
   });
   html += '<tr><th>BOȚI · ' +
-    (isCT() ? "T · FULAR ROȘU" : "CT · FULAR ALBASTRU") + '</th><th>K</th><th>D</th><th>$</th></tr>';
+    (isCT() ? "T · FULAR ROȘU" : "CT · FULAR ALBASTRU") + '</th><th>K</th><th>A</th><th>D</th><th>$</th></tr>';
   if (window.__mpActive && remoteBot.active)
-    html += row(remoteBot.name + " (prieten)", remoteBot.kills, remoteBot.deaths,
-      remoteBot.money || 0, "teamBots", !remoteBot.alive);
+    html += row(remoteBot.name + " (prieten)", remoteBot.kills, remoteBot.assists || 0,
+      remoteBot.deaths, remoteBot.money || 0, "teamBots", !remoteBot.alive);
   bots.forEach(function (b) {
+    if (window.__mpActive && window.__mpOppTakeover === b.i) return;
     if (b.active) html += row(b.name + (b.hasBomb && bomb.state === "carried" ? " 💣" : ""),
-      b.kills, b.deaths, b.money || 0, "teamBots", !b.alive);
+      b.kills, b.assists || 0, b.deaths, b.money || 0, "teamBots", !b.alive);
   });
   html += "</table>";
   el.scoreBody.innerHTML = html;
@@ -2021,15 +2245,18 @@ function updateSlots() {
         : inv.defuseKit ? "KIT ✓ 5s" : "KIT — $400",
       !!bomb.playerDefusing, !inv.defuseKit);
   } else {
+    var carrier = bombCarrierMate();
     setSlot(4, "Bombă",
-      bomb.state === "carried" ? "C4 · A/B" :
-      bomb.state === "planted" ? "PLANTATĂ " + bomb.site : "—",
-      inv.current === "bomb", bomb.state !== "carried");
+      bomb.state === "planted" ? "PLANTATĂ " + bomb.site :
+      playerHasBomb() ? "C4 · A/B" :
+      carrier ? "C4 · " + carrier.name : "—",
+      inv.current === "bomb", !playerHasBomb());
   }
 }
 var lastBuyChipKey = "";
 function updateBuyChip() {
-  var show = game.mode === "playing" && player.alive && game.buyTimeLeft > 0 &&
+  var show = game.mode === "playing" && player.alive && !takeover.active &&
+    game.buyTimeLeft > 0 &&
     inBuyZone() && (game.phase === "freeze" || game.phase === "live");
   var sec = Math.ceil(Math.max(0, game.buyTimeLeft));
   var key = show ? "on" + sec : "off";
@@ -2042,15 +2269,20 @@ function updateHUD() {
   var yl = document.getElementById("sideYouLbl"), bl = document.getElementById("sideBotsLbl");
   if (yl) yl.textContent = "YOU · " + (isCT() ? "CT" : "T");
   if (bl) bl.textContent = isCT() ? "T" : "CT";
-  if (el.plantBtn) el.plantBtn.textContent = isCT() ? "DEFUSE" : "PLANT";
+  if (el.plantBtn) el.plantBtn.textContent = takeover.spectate ? "INTRĂ"
+    : isCT() ? "DEFUSE" : "PLANT";
   el.scoreYou.textContent = game.scoreYou;
   el.scoreBots.textContent = game.scoreBots;
   el.roundLabel.textContent = (MAP_NAMES[game.map] || "DUST 2") + " · ROUND " + game.round + "/" + MAX_ROUNDS +
     " · FIRST TO " + WIN_ROUNDS;
-  el.healthNum.textContent = Math.max(0, Math.ceil(player.hp));
-  el.armorNum.textContent = Math.max(0, Math.ceil(player.armor));
-  el.healthFill.style.width = clamp(player.hp, 0, 100) + "%";
-  el.healthFill.className = player.hp <= 30 ? "low" : "";
+  /* spectating: the vitals are the teammate's, not your corpse's */
+  var spec = takeover.spectate;
+  var dispHp = spec ? spec.hp : player.hp;
+  var dispArmor = spec ? (spec.armor || 0) : player.armor;
+  el.healthNum.textContent = Math.max(0, Math.ceil(dispHp));
+  el.armorNum.textContent = Math.max(0, Math.ceil(dispArmor));
+  el.healthFill.style.width = clamp(dispHp, 0, 100) + "%";
+  el.healthFill.className = dispHp <= 30 ? "low" : "";
   el.healthFill.id = "healthFill";
   el.ammoNum.textContent = inv.current === "zeus"
       ? (game.time < (inv.zeusReadyAt || 0)
@@ -2073,7 +2305,13 @@ function updateHUD() {
            (coarseHud ? "SCOPE BUTTON · NO CROSSHAIR" : "RIGHT-CLICK SCOPE · NO CROSSHAIR"))
        : cw.cls === "melee" ? "MELEE $1500" : cw.auto ? "AUTO" : "SEMI");
   if (el.scopeBtn) el.scopeBtn.style.opacity = cw.scope ? "1" : "0.45";
-  el.moneyNum.textContent = moneyFmt(inv.money);
+  el.moneyNum.textContent = moneyFmt(spec ? spec.money : inv.money);
+  if (spec && spec.inv) {
+    var specW = WEAPONS[spec.inv.primary || spec.inv.secondary];
+    el.weaponName.textContent = "SPECTATE " + spec.name.toUpperCase() +
+      (specW ? " · " + specW.name.toUpperCase() : "");
+    el.ammoNum.textContent = specW ? specW.mag : "—";
+  }
   var nades = ownedNades();
   el.nadeInfo.textContent = nades.length
     ? "4 GRENADĂ: " + nades.map(function (k) {
@@ -2085,14 +2323,56 @@ function updateHUD() {
   updateBuyChip();
   el.reloadMsg.textContent = weapon.reloading > 0 ? "RELOADING…" :
     (weapon.ammo === 0 && cw.mag > 1 ? (coarseHud ? "TAP RELOAD" : "PRESS R TO RELOAD") : "");
-  el.lowHp.style.opacity = (player.alive && player.hp <= 30) ? 0.75 : 0;
-  var pips = "";
-  bots.forEach(function (b) {
-    if (b.active) pips += '<div class="pip' + (b.alive ? "" : " dead") + '"></div>';
+  el.lowHp.style.opacity = ((player.alive || spec) && dispHp <= 30) ? 0.75 : 0;
+  renderAliveBar();
+  updateTakeoverUI();
+}
+/* Top centre: who is still alive on BOTH teams, live. Dead greyed
+   out, you ringed green, the bot you are inside lit gold, the one
+   you spectate ringed white. */
+var aliveBarKey = "";
+function renderAliveBar() {
+  if (!el.aliveBar) return;
+  var you = [{ name:game.username + " (tu)", alive:ownAlive(),
+               hp:ownAlive() ? player.hp : 0, cls:"you", bomb:playerHasBomb() && !takeover.active }];
+  mates.forEach(function (m) {
+    if (m.active) you.push({ name:m.name + (isControlled(m) ? " ▶TU" : ""),
+      alive:m.alive, hp:m.alive ? (isControlled(m) ? player.hp : m.hp) : 0,
+      cls:isControlled(m) ? "controlled"
+          : takeover.spectate === m ? "spectating" : "",
+      bomb:m.hasBomb && bomb.state === "carried" });
   });
-  el.alivePips.innerHTML = pips;
+  var foe = [];
+  if (window.__mpActive && remoteBot.active)
+    foe.push({ name:remoteBot.name, alive:remoteBot.alive,
+      hp:remoteBot.alive ? remoteBot.hp : 0, cls:"enemy",
+      bomb:false });
+  bots.forEach(function (b) {
+    if (window.__mpActive && window.__mpOppTakeover === b.i) return;
+    if (b.active) foe.push({ name:b.name, alive:b.alive,
+      hp:b.alive ? b.hp : 0, cls:"enemy",
+      bomb:b.hasBomb && bomb.state === "carried" });
+  });
+  var key = (isCT() ? "CT" : "T") + "|" +
+    you.concat(foe).map(function (e) {
+      return e.name + (e.alive ? Math.ceil(e.hp) : "x") + e.cls + (e.bomb ? "B" : "");
+    }).join(",");
+  if (key === aliveBarKey) return;
+  aliveBarKey = key;
+  function rowHtml(label, list) {
+    return '<div class="aliveRow"><span class="aliveLbl">' + label + "</span>" +
+      list.map(function (e) {
+        return '<span class="achip ' + e.cls + (e.alive ? "" : " dead") + '">' +
+          '<span class="aname">' + escHtml(e.name) + (e.bomb ? " 💣" : "") +
+          '</span><i class="ahp" style="width:' +
+          clamp(e.hp, 0, 100) + '%"></i></span>';
+      }).join("") + "</div>";
+  }
+  el.aliveBar.innerHTML = rowHtml(isCT() ? "CT" : "T", you) +
+                          rowHtml(isCT() ? "T" : "CT", foe);
 }
 function killfeed(html) {
+  if (window.__mpOnKillfeed) window.__mpOnKillfeed(html);
   var d = document.createElement("div");
   d.innerHTML = html;
   el.killfeed.appendChild(d);
@@ -2104,6 +2384,176 @@ function showHitmarker(kill) {
   el.hitmarker.className = "show" + (kill ? " kill" : "");
   clearTimeout(hitmarkTimer);
   hitmarkTimer = setTimeout(function () { el.hitmarker.className = ""; }, kill ? 260 : 130);
+}
+
+/* ---------- bot takeover: spectate -> E -> play as the bot ---------- */
+var takeoverUiKey = "";
+function canTakeover() {
+  return game.mode === "playing" && game.phase === "live" &&
+    !takeover.active && !player.alive && !buyOpen && !orientationHold &&
+    !!takeover.spectate && takeover.spectate.active && takeover.spectate.alive;
+}
+function refreshMateVisibility() {
+  mates.forEach(function (m) {
+    m.group.visible = m.active && !isControlled(m) && takeover.spectate !== m;
+    if (isControlled(m) || takeover.spectate === m) m.bar.visible = false;
+  });
+}
+function pickSpectate(afterIdx) {
+  var alive = livingMates();
+  if (!alive.length) return null;
+  if (afterIdx !== undefined && afterIdx !== null) {
+    for (var i = 1; i <= mates.length; i++) {
+      var m = mates[(afterIdx + i) % mates.length];
+      if (m.active && m.alive) return m;
+    }
+    return alive[0];
+  }
+  var carrier = bombCarrierMate();
+  if (carrier && carrier.alive) return carrier;
+  if (bomb.state === "planted" && isCT()) {
+    var md = mateDefuser();
+    if (md) return md;
+  }
+  return alive[0];
+}
+function setSpectate(m) {
+  takeover.spectate = m && m.active && m.alive ? m : null;
+  refreshMateVisibility();
+  updateTakeoverUI();
+  renderAliveBar();
+}
+function cycleSpectate() {
+  if (!takeover.spectate || takeover.active) return;
+  var next = pickSpectate(mates.indexOf(takeover.spectate));
+  if (next && next !== takeover.spectate) {
+    setSpectate(next);
+    sfx.click();
+    showToast("Spectate: " + next.name + " · E = intri în el");
+  }
+}
+function updateTakeoverUI() {
+  if (document.body) {
+    document.body.classList.toggle("spectating", !!takeover.spectate);
+    document.body.classList.toggle("controlling", !!takeover.active);
+  }
+  if (!el.takeoverPrompt) return;
+  var showPrompt = canTakeover();
+  var key = (showPrompt ? "P" + takeover.spectate.name : "") + "|" +
+    (takeover.active ? "C" + takeover.mate.name +
+      (playerHasBomb() ? "B" : "") + (inv.defuseKit ? "K" : "") : "");
+  if (key === takeoverUiKey) return;
+  takeoverUiKey = key;
+  el.takeoverPrompt.classList.toggle("on", showPrompt);
+  if (showPrompt) {
+    var coarse = window.matchMedia &&
+      window.matchMedia("(pointer:coarse)").matches;
+    el.takeoverTitle.textContent = (coarse ? "INTRĂ ÎN " : "Apasă E ca să intri în ") +
+      takeover.spectate.name;
+    el.takeoverSub.textContent = "Joci în locul lui runda asta · banii și arma rămân la " +
+      takeover.spectate.name + (coarse ? " · › = alt coechipier" : " · Q = alt coechipier");
+  }
+  var showChip = takeover.active && game.mode === "playing";
+  el.controlChip.classList.toggle("on", showChip);
+  if (showChip) {
+    el.controlChip.textContent = "🎮 Ești în " + takeover.mate.name +
+      " · arma și banii rămân la " + takeover.mate.name +
+      (playerHasBomb() ? " · ai C4 — ține E la A/B"
+       : isCT() && bomb.state === "planted"
+         ? (inv.defuseKit ? " · ai defuse kit (5s)" : " · fără kit, defuse 10s")
+         : "");
+  }
+  if (el.plantBtn) el.plantBtn.textContent = takeover.spectate ? "INTRĂ"
+    : isCT() ? "DEFUSE" : "PLANT";
+}
+function enterBot(mate) {
+  mate = mate || takeover.spectate;
+  if (!mate || !mate.active || !mate.alive || takeover.active ||
+      game.mode !== "playing" || game.phase !== "live" || player.alive)
+    return false;
+  ensureMateLoadout(mate);
+  /* your own dead account is parked untouched until next round */
+  takeover.ownInv = inv;
+  takeover.ownMags = mags;
+  takeover.ownArmor = player.armor;
+  takeover.active = true;
+  takeover.mate = mate;
+  takeover.spectate = null;
+  inv = mate.inv;
+  mags = mate.mags || (mate.mags = {});
+  player.pos.set(mate.group.position.x, 0, mate.group.position.z);
+  player.vel.set(0, 0, 0); player.vy = 0; player.jumpY = 0;
+  player.grounded = true; player.crouch = false; player.shake = 0;
+  player.yaw = mate.yaw + Math.PI;
+  player.pitch = 0;
+  player.hp = mate.hp;
+  player.armor = mate.armor || 0;
+  player.alive = true;
+  if (inv.current === "bomb" && !playerHasBomb())
+    inv.current = inv.primary || inv.secondary;
+  if (inv.current === "grenade" && !ownedNades().length)
+    inv.current = inv.primary || inv.secondary;
+  var w = curWeapon();
+  weapon.mag = w.mag || 0;
+  weapon.ammo = WEAPONS[inv.current]
+    ? (mags[inv.current] !== undefined ? mags[inv.current] : w.mag) : 0;
+  weapon.reloading = 0; weapon.firing = false; weapon.nextShot = 0;
+  /* the E that got you in must not instantly plant/defuse */
+  keys["e"] = false;
+  takeover.eBlock = true;
+  /* mid-plant / mid-defuse progress survives the swap briefly */
+  if (mate.plantT > 0 && playerHasBomb())
+    bomb.plantProgress = Math.max(bomb.plantProgress, mate.plantT / 3.2);
+  if (mate.defusing && bomb.state === "planted")
+    bomb.defuseGraceUntil = game.time + 1.4;
+  mate.defusing = false; mate.plantT = 0;
+  setScope(0);
+  applyWeaponView();
+  refreshMateVisibility();
+  showBanner("EȘTI ÎN " + mate.name.toUpperCase(),
+    w.name.toUpperCase() + " · " + Math.ceil(player.hp) + " HP · " +
+    Math.ceil(player.armor) + " ARMOR · " + moneyFmt(mate.money) + " AI LUI",
+    1.7, "#ffd34d");
+  killfeed('<span class="you">' + game.username + '</span> a intrat în <span class="you">' +
+    mate.name + "</span>");
+  sfx.kill();
+  updateHUD();
+  return true;
+}
+function tryTakeover() {
+  if (!canTakeover()) return false;
+  initAudio();
+  return enterBot(takeover.spectate);
+}
+/* park the bot's body state back on the bot, restore your own
+   (dead) inventory exactly as it was when you fell */
+function restoreOwnInventory() {
+  if (!takeover.active) return;
+  var mate = takeover.mate;
+  if (mate) {
+    mate.hp = Math.max(0, player.hp);
+    mate.armor = Math.max(0, player.armor);
+    if (mate.mags && inv.current) mate.mags[inv.current] = weapon.ammo;
+    if (mate.inv) mate.inv.money = mate.money;
+    mate.group.position.set(player.pos.x, 0, player.pos.z);
+    mate.yaw = player.yaw + Math.PI;
+    mate.group.rotation.y = mate.yaw;
+  }
+  inv = takeover.ownInv || inv;
+  mags = takeover.ownMags || {};
+  player.armor = takeover.ownArmor || 0;
+  takeover.active = false;
+  takeover.mate = null;
+  takeover.ownInv = null;
+  takeover.ownMags = null;
+  refreshMateVisibility();
+}
+function clearTakeover() {
+  restoreOwnInventory();
+  takeover.spectate = null;
+  takeover.eBlock = false;
+  refreshMateVisibility();
+  updateTakeoverUI();
 }
 
 /* ---------- match flow ---------- */
@@ -2193,6 +2643,7 @@ function placeBots(count) {
     b.active = i < count;
     b.group.visible = b.active;
     b.alive = true; b.hp = b.maxHp = game.cfg.hp; b.deathT = 0;
+    b.dmgBy = {}; b.flashBy = null; b.flashAt = -99;
     b.hasBomb = false; b.defusing = false; b.plantT = 0;
     /* split: a different lane each, shuffled every round */
     b.lane = order[i % lanes.length];
@@ -2239,8 +2690,10 @@ function placeMates() {
   var sp = playerSpawn();
   mates.forEach(function (m, i) {
     m.active = i < n;
-    m.group.visible = m.active;
+    m.group.visible = m.active && !isControlled(m) && takeover.spectate !== m;
+    ensureMateLoadout(m, true);
     m.alive = true; m.hp = m.maxHp = 100; m.deathT = 0; m.plantT = 0;
+    m.dmgBy = {}; m.flashBy = null; m.flashAt = -99;
     m.defusing = false; m.hasBomb = false;
     m.group.rotation.set(0, 0, 0);
     m.path = []; m.pathIdx = 0; m.repath = rand(0.1, 0.7);
@@ -2290,12 +2743,19 @@ function laneTarget(mate) {
 function followTarget(mate) {
   var slots = [[-1.7,-2.5],[1.7,-2.5],[-3.0,-4.2],[3.0,-4.2]];
   var o = slots[mate.i % slots.length];
-  var fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-  var rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
+  /* anchor on the body you are in / watching, not your corpse */
+  var ax = player.pos.x, az = player.pos.z, ayaw = player.yaw;
+  if (takeover.spectate) {
+    ax = takeover.spectate.group.position.x;
+    az = takeover.spectate.group.position.z;
+    ayaw = takeover.spectate.yaw + Math.PI;
+  }
+  var fx = -Math.sin(ayaw), fz = -Math.cos(ayaw);
+  var rx = Math.cos(ayaw), rz = -Math.sin(ayaw);
   return {
-    x: player.pos.x + rx * o[0] + fx * o[1],
-    z: player.pos.z + rz * o[0] + fz * o[1],
-    faceX: player.pos.x + fx * 8, faceZ: player.pos.z + fz * 8
+    x: ax + rx * o[0] + fx * o[1],
+    z: az + rz * o[0] + fz * o[1],
+    faceX: ax + fx * 8, faceZ: az + fz * 8
   };
 }
 
@@ -2313,11 +2773,14 @@ var RADIO_CMDS = [
   { key:"regroup", label:"Need backup!",       toast:"Coechipierii vin la tine" }
 ];
 function radioMates() {
-  return mates.filter(function (m) { return m.active && m.alive; });
+  return mates.filter(function (m) {
+    return m.active && m.alive && !isControlled(m);
+  });
 }
 function updateRadioFoot() {
   if (!el.radioFoot) return;
-  var alive = radioMates().length, total = mates.filter(function (m) { return m.active; }).length;
+  var alive = radioMates().length,
+      total = mates.filter(function (m) { return m.active && !isControlled(m); }).length;
   el.radioFoot.textContent = total === 0
     ? "N-ai coechipieri în modul ăsta (1 VS 1 / SOLO) — ordinele n-au efect. Joacă 5 VS 5 ca să dai ordine."
     : alive === 0
@@ -2361,7 +2824,7 @@ function giveRadioOrder(n) {
   tone(1250, 0.07, 0.12, "square"); tone(1600, 0.07, 0.1, "square", 0.08);
   radioFeedMsg(game.username, cmd.label, "rwho");
   var alive = radioMates();
-  var total = mates.filter(function (m) { return m.active; }).length;
+  var total = mates.filter(function (m) { return m.active && !isControlled(m); }).length;
   if (!alive.length) {
     radioFeedMsg("Radio", total === 0
       ? "N-ai coechipieri în modul ăsta — ordinul n-are efect."
@@ -2420,6 +2883,12 @@ function giveRadioOrder(n) {
 
 function resetRound() {
   closeRadio();
+  /* back to your own body/account: if you died, your gear resets
+     below and your money is whatever YOU earned; the bot you were
+     in keeps its weapon, armor and money for this round */
+  clearTakeover();
+  playerDmgBy = {};
+  keys["e"] = false;
   var sp = playerSpawn();
   player.pos.set(sp.x, 0, sp.z); player.vel.set(0, 0, 0); player.bhopBoost = 0;
   player.yaw = sp.yaw; player.pitch = 0; player.vy = 0; player.jumpY = 0;
@@ -2458,6 +2927,21 @@ function resetRound() {
   fires = []; decoy = null; flashA = 0;
   if (el.flashOverlay) el.flashOverlay.style.opacity = 0;
   placeBots(enemyCount()); placeMates();
+  /* MP: the friend must respawn every round too — without this the host
+     kept him dead/lying/hittable=false from the previous round. */
+  bots.forEach(function (b) { b.mpControlled = false; });
+  if (window.__mpActive && remoteBot.active) {
+    var rsp = isCT() ? T_SPAWN : CT_SPAWN;
+    remoteBot.alive = true; remoteBot.hp = remoteBot.maxHp = 100;
+    remoteBot.deathT = 0; remoteBot.blindT = 0; remoteBot.hasBomb = false;
+    remoteBot.dmgBy = {}; remoteBot.flashBy = null; remoteBot.flashAt = -99;
+    remoteBot.group.visible = true; remoteBot.bar.visible = true;
+    remoteBot.group.rotation.set(0, rsp.yaw + Math.PI, 0);
+    remoteBot.group.position.set(rsp.x, 0, rsp.z); remoteBot.yaw = rsp.yaw + Math.PI;
+    remoteBot.legL.rotation.x = 0; remoteBot.legR.rotation.x = 0;
+    drawBar(remoteBot);
+    if (window.__mpOnRoundReset) window.__mpOnRoundReset(game.round);
+  }
   resetBomb();
   game.timer = ROUND_TIME; lastTimerSec = -1;
   game.phase = "freeze"; game.phaseT = 1.7;
@@ -2479,10 +2963,18 @@ function startMatch() {
   applySideColors();
   applySideUI();
   game.round = 1; game.scoreYou = 0; game.scoreBots = 0; game.lossStreak = 0;
-  game.kills = 0; game.deaths = 0; game.headshots = 0; game.shots = 0; game.hits = 0;
+  game.kills = 0; game.deaths = 0; game.assists = 0;
+  game.headshots = 0; game.shots = 0; game.hits = 0;
   var un = ($("username") && $("username").value || "").replace(/[<>&"'`]/g, "").trim().slice(0, 16);
   game.username = un || "Player";
-  bots.concat(mates).forEach(function (b) { b.kills = 0; b.deaths = 0; b.money = 800; });
+  clearTakeover();
+  remoteBot.kills = 0; remoteBot.deaths = 0; remoteBot.assists = 0;
+  remoteBot.money = 800; remoteBot.dmgBy = {}; remoteBot.flashBy = null;
+  bots.concat(mates).forEach(function (b) {
+    b.kills = 0; b.deaths = 0; b.assists = 0; b.money = 800;
+    b.dmgBy = {}; b.flashBy = null;
+    b.armor = 0; b.inv = null; b.mags = null; b.diedLast = false; b.hasBomb = false;
+  });
   resetLoadout();
   player.armor = 0;
   buyOpen = false; el.buyOverlay.classList.add("hidden");
@@ -2499,7 +2991,8 @@ function startMatch() {
 function endRound(winner, title, sub, winBonus) {
   if (window.__mpIsGuest && window.__mpIsGuest()) {
     if (game.phase !== "roundEnd") { game.phase = "roundEnd"; game.phaseT = 2.7;
-      showBanner(title, sub, 2.7, winner === "you" ? "#57d977" : "#ff6a4d"); }
+      showBanner(title, sub, 2.7, winner === "you" ? "#57d977" : "#ff6a4d");
+      updateTakeoverUI(); }
     return;
   }
   if (game.phase === "roundEnd") return;
@@ -2516,9 +3009,13 @@ function endRound(winner, title, sub, winBonus) {
       (!isCT() && bomb.wasPlanted ? 800 : 0);   /* +$800 plant bonus is T-only */
     game.lossStreak++; sfx.lose();
   }
-  addMoney(earned);
+  /* your own account gets its round money even if you spent the
+     round inside a bot; that bot gets its own share once, below */
+  if (takeover.active && takeover.ownInv)
+    takeover.ownInv.money = clamp(takeover.ownInv.money + earned, 0, 16000);
+  else addMoney(earned);
   mates.forEach(function (m) {
-    if (m.active) m.money = clamp(m.money + earned, 0, 16000);
+    if (m.active) creditBot(m, earned);
   });
   bots.forEach(function (b) {
     if (!b.active) return;
@@ -2530,8 +3027,10 @@ function endRound(winner, title, sub, winBonus) {
     " — " + game.scoreBots + (isCT() ? " T" : " CT") + "  ·  +" + moneyFmt(earned),
     2.7, winner === "you" ? "#57d977" : "#ff6a4d");
   updateHUD();
+  updateTakeoverUI();
 }
 function endMatch() {
+  clearTakeover();
   game.mode = "ended";
   buyOpen = false; el.buyOverlay.classList.add("hidden");
   setScope(0);
@@ -2556,6 +3055,7 @@ function endMatch() {
 }
 function showMenu() {
   if (window.__mpOnShowMenu) window.__mpOnShowMenu();
+  clearTakeover();
   game.mode = "menu";
   game.cfg = DIFFS[game.diff];
   el.hud.classList.remove("on");
@@ -2745,6 +3245,8 @@ window.addEventListener("keydown", function (e) {
     if (k === "escape") closeBuy();
     return;
   }
+  if (k === "e" && !e.repeat && canTakeover()) { tryTakeover(); return; }
+  if (k === "q" && takeover.spectate && !takeover.active) { cycleSpectate(); return; }
   if (k === "z") { toggleRadio(); return; }
   if (radioOpen) {
     if (k === "escape" || k === "0") { closeRadio(); return; }
@@ -2762,6 +3264,7 @@ window.addEventListener("keydown", function (e) {
 window.addEventListener("keyup", function (e) {
   var k = (e.key || "").toLowerCase();
   keys[k] = false;
+  if (k === "e") takeover.eBlock = false;
   if (k === "tab") showScoreboard(false);
 });
 
@@ -2816,7 +3319,24 @@ holdButton(el.fireBtn, function () { btnFire = true; tryShootNow(); },
 holdButton(el.jumpBtn, function () { jump(); });
 holdButton(el.reloadBtn, function () { startReload(); });
 holdButton(el.crouchBtn, function () { player.crouch = true; }, function () { player.crouch = false; });
-holdButton(el.plantBtn, function () { keys["e"] = true; }, function () { keys["e"] = false; });
+holdButton(el.plantBtn, function () {
+  if (canTakeover()) { tryTakeover(); return; }
+  keys["e"] = true;
+}, function () { keys["e"] = false; takeover.eBlock = false; });
+if (el.takeoverBtn) {
+  el.takeoverBtn.addEventListener("pointerdown", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    tryTakeover();
+    el.takeoverBtn.blur();
+  });
+}
+if (el.spectateNextBtn) {
+  el.spectateNextBtn.addEventListener("pointerdown", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    cycleSpectate();
+    el.spectateNextBtn.blur();
+  });
+}
 holdButton(el.scopeBtn, function () {
   if (game.mode === "playing" && !buyOpen && curWeapon().scope) toggleScope();
 });
@@ -2875,6 +3395,9 @@ function applySideUI() {
 function setSide(side) {
   SIDE = side === "CT" ? "CT" : "T";
   game.side = SIDE;
+  mates.forEach(function (m) {
+    m.inv = null; m.mags = null; m.armor = 0; m.diedLast = false;
+  });
   applySideColors();
   applySideUI();
   resetLoadout();          /* Glock-18 for T, USP-S for CT */
@@ -3000,29 +3523,62 @@ function killBot(bot, headshot, killer) {
   if (!bot.alive) return;
   if (bot.isRemote) {
     bot.alive = false; bot.deathT = 0; bot.bar.visible = false; bot.deaths++;
-    if (!killer) { game.kills++; if (headshot) game.headshots++;
+    bot.diedLast = true;
+    var rKillerId = killer && killer.team === "mate" ? killer : shooterIdentity();
+    var rAssist = awardAssist(findAssister(bot.dmgBy, rKillerId, bot));
+    if (!killer && takeover.active) {
+      var rHost = takeover.mate;
+      rHost.kills++; addMoney(curWeapon().kill);
+      killfeed('<span class="you">' + rHost.name + ' (tu)</span>' + rAssist +
+        ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
+        (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+    } else if (!killer) {
+      game.kills++; if (headshot) game.headshots++;
       addMoney(curWeapon().kill);
-      killfeed('<span class="you">' + game.username + '</span> [' + curWeapon().name +
-        '] ▸ <span class="bot">' + bot.name + "</span>"); }
-    else if (killer.team === "mate") { killer.kills++;
-      killfeed('<span class="you">' + killer.name + '</span> ▸ <span class="bot">' + bot.name + "</span>"); }
+      killfeed('<span class="you">' + escHtml(game.username) + "</span>" + rAssist +
+        ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
+        (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+    } else if (killer.team === "mate") {
+      killer.kills++; creditBot(killer, 300);
+      killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
+        rAssist + ' ▸ <span class="bot">' + bot.name + "</span>" +
+        (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+    } else {
+      killfeed('<span class="bot">' + escHtml(killer.name || "Bot") + "</span>" +
+        rAssist + ' ▸ <span class="bot">' + bot.name + "</span>");
+    }
     sfx.kill(); updateHUD();
     if (window.__mpCheckRoundEnd) window.__mpCheckRoundEnd();
     return;
   }
   bot.alive = false; bot.deathT = 0; bot.bar.visible = false; bot.deaths++;
+  bot.diedLast = true;
   var byMate = killer && killer.team === "mate";
-  if (byMate) {
+  var killerId = byMate ? killer : shooterIdentity();
+  var assistHtml = awardAssist(findAssister(bot.dmgBy, killerId, bot));
+  if (!killer && takeover.active) {
+    /* you pulled the trigger inside his body: his kill, his money */
+    var host = takeover.mate, reward2 = curWeapon().kill;
+    host.kills++;
+    addMoney(reward2);
+    killfeed('<span class="you">' + host.name + ' (tu)</span>' + assistHtml +
+      ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
+      (headshot ? ' <span class="hs">HEADSHOT</span>' : "") +
+      (reward2 ? ' <span style="color:#57d977">+' + moneyFmt(reward2) +
+        " la " + host.name + "</span>" : ""));
+  } else if (byMate) {
     killer.kills++;
-    killer.money = clamp(killer.money + 300, 0, 16000);
-    killfeed('<span class="you">' + killer.name + '</span> ▸ <span class="bot">' +
-      bot.name + "</span>" + (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+    creditBot(killer, 300);
+    killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
+      assistHtml + ' ▸ <span class="bot">' + bot.name + "</span>" +
+      (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
   } else {
     game.kills++; if (headshot) game.headshots++;
     var reward = curWeapon().kill;
     addMoney(reward);
-    killfeed('<span class="you">' + game.username + '</span> [' + curWeapon().name +
-      '] ▸ <span class="bot">' + bot.name + "</span>" +
+    killfeed('<span class="you">' + escHtml(game.username) + "</span>" +
+      assistHtml + ' [' + curWeapon().name + '] ▸ <span class="bot">' +
+      bot.name + "</span>" +
       (headshot ? ' <span class="hs">HEADSHOT</span>' : "") +
       (reward ? ' <span style="color:#57d977">+' + moneyFmt(reward) + "</span>" : ""));
   }
@@ -3073,7 +3629,7 @@ function tryShootNow(heavy) {
     showToast("Ține E la site A sau B ca să plantezi bomba");
     return;
   }
-  if (isCT() && bomb.state === "planted" && keys["e"] &&
+  if (isCT() && bomb.state === "planted" && keys["e"] && !takeover.eBlock &&
       Math.hypot(player.pos.x - bomb.x, player.pos.z - bomb.z) < 2.3) return;
   if (game.time >= weapon.nextShot) {
     shootPlayer(heavy);
@@ -3117,6 +3673,7 @@ function shootPlayer(heavy) {
       var tl = Math.hypot(toPX, toPZ) || 1;
       var behind = (fwdX * toPX + fwdZ * toPZ) / tl < -0.35;
       var kdmg = behind ? (heavy ? 190 : 165) : (heavy ? 90 : 55);
+      recordDamage(b, shooterIdentity(), kdmg);
       b.hp -= kdmg; drawBar(b);
       if (window.__mpOnHit) window.__mpOnHit(b, kdmg, false);
       burst(kh.point, 12, 2, 0.8);
@@ -3155,6 +3712,7 @@ function shootPlayer(heavy) {
     muzzleLight.position.copy(zend); muzzleLight.intensity = 4;
     if (zh && zh.bot) {
       game.hits++;
+      recordDamage(zh.bot, shooterIdentity(), 500);
       zh.bot.hp -= 500; drawBar(zh.bot);
       if (window.__mpOnHit) window.__mpOnHit(zh.bot, 500, false);
       burst(zh.point, 26, 3.4, 1.2);
@@ -3221,6 +3779,7 @@ function shootPlayer(heavy) {
       if (w.cls === "shotgun") dmg *= clamp(1 - Math.max(0, hitDist - 7) * 0.045, 0.22, 1);
       else if (w.cls === "smg" || w.cls === "pistol")
         dmg *= clamp(1 - Math.max(0, hitDist - 20) * 0.011, 0.5, 1);
+      recordDamage(hitBot, shooterIdentity(), dmg);
       hitBot.hp -= dmg;
       drawBar(hitBot);
       if (window.__mpOnHit) window.__mpOnHit(hitBot, dmg, hitPart === "head");
@@ -3245,46 +3804,122 @@ function damagePlayer(dmg, fromBot) {
   var absorbRate = player.armor > 0 ? (inv.helmet ? 0.55 : 0.5) : 0;
   var absorbed = Math.min(player.armor, dmg * absorbRate);
   player.armor -= absorbed;
+  var hpLoss = Math.min(Math.max(0, player.hp), dmg - absorbed);
   player.hp -= (dmg - absorbed);
+  if (fromBot) recordPlayerDamage(fromBot, hpLoss);
+  if (takeover.active) {
+    takeover.mate.hp = Math.max(0, player.hp);
+    takeover.mate.armor = Math.max(0, player.armor);
+  }
   dmgVinA = Math.min(1, dmgVinA + 0.55);
   player.shake = Math.min(0.5, player.shake + 0.22);
   if (game.time - lastHurtSfx > 0.18) { sfx.hurt(); lastHurtSfx = game.time; }
   updateHUD();
-  if (player.hp <= 0) {
-    player.hp = 0; player.alive = false; game.deaths++;
-    inv.diedLast = true;
-    setScope(0);
-    if (fromBot) { fromBot.kills++; fromBot.money = clamp((fromBot.money || 0) + 300, 0, 16000); }
-    killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") +
-      '</span> ▸ <span class="you">' + game.username + '</span>');
-    if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot);
+  if (player.hp > 0) return;
+  player.hp = 0;
+  setScope(0);
+  if (fromBot) { fromBot.kills++; creditBot(fromBot, 300); }
+  if (takeover.active) {
+    /* the body you were in falls: HIS death, not a second one for
+       you. Spectate the next teammate and press E again. */
+    var host = takeover.mate, hostIdx = mates.indexOf(host);
+    host.hp = 0; host.alive = false; host.deathT = 0;
+    host.bar.visible = false; host.deaths++; host.diedLast = true;
+    host.group.position.set(player.pos.x, 0, player.pos.z);
+    host.yaw = player.yaw + Math.PI;
+    host.group.rotation.set(0, host.yaw, 0);
+    killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
+      (fromBot ? awardAssist(findAssister(host.dmgBy, fromBot, host)) : "") +
+      ' ▸ <span class="you">' + host.name + ' (tu)</span>');
+    burst(tmpV.set(player.pos.x, 1.3, player.pos.z), 18, 2.4, 1);
+    var wasCarrier = bomb.carrier === host;
+    if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, true);
+    restoreOwnInventory();
+    player.alive = false; player.hp = 0; player.armor = 0;
+    player.vel.set(0, 0, 0); weapon.firing = false;
+    if (wasCarrier) passBombToMate();
+    refreshMateVisibility();
+    applyWeaponView();
     updateCrosshair();
-    if (bomb.state === "planted" && isCT() && matesAlive() === 0) {
+    var next = pickSpectate(hostIdx);
+    setSpectate(next);
+    if (next) {
+      showBanner(host.name.toUpperCase() + " A CĂZUT",
+        "APASĂ E = INTRI ÎN " + next.name.toUpperCase() +
+        " · BANII/ARMA RĂMÂN LA EL", 2.6, "#ff6a4d");
+    } else if (bomb.state === "planted" && isCT()) {
       explodeBomb();   /* no CT left to defuse */
     } else if (bomb.state === "planted") {
-      showBanner("YOU DIED", isCT()
-        ? "BOMB IS TICKING AT " + bomb.site + " — COECHIPIERII DEFUSEAZĂ"
-        : "BOMB IS TICKING AT " + bomb.site + " — HOPE THEY CAN'T DEFUSE", 2.4, "#ff6a4d");
-    } else if (matesAlive() > 0) {
-      showBanner("AI MURIT", "COECHIPIERII CONTINUĂ · " + matesAlive() +
-        (isCT() ? " ÎN VIAȚĂ · APĂRĂ SITE-URILE"
-                : " ÎN VIAȚĂ · UNUL IA BOMBA ȘI PLANTEAZĂ"), 2.6, "#ff6a4d");
+      showBanner("ECHIPA A CĂZUT", "BOMB IS TICKING AT " + bomb.site +
+        " — HOPE THEY CAN'T DEFUSE", 2.4, "#ff6a4d");
     } else {
-      endRound("bots", "YOU DIED", isCT() ? "TERRORIȘTII AU LUAT SITE-UL"
-                                          : "THE BOTS HOLD THE SITE");
+      endRound("bots", "ECHIPA A CĂZUT", isCT() ? "TERRORIȘTII AU LUAT SITE-UL"
+                                                : "THE BOTS HOLD THE SITE");
     }
+    updateHUD();
+    return;
   }
+  /* your own death: counts once, gear lost next round, then you
+     spectate a teammate and can take him over with E */
+  player.alive = false; game.deaths++;
+  inv.diedLast = true;
+  if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, false);
+  killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
+    (fromBot ? awardAssist(findAssister(playerDmgBy, fromBot, null)) : "") +
+    ' ▸ <span class="you">' + escHtml(game.username) + "</span>");
+  if (bomb.carrier === "player") passBombToMate();
+  var spec = matesAlive() > 0 ? pickSpectate() : null;
+  setSpectate(spec);
+  applyWeaponView();
+  updateCrosshair();
+  if (bomb.state === "planted" && isCT() && matesAlive() === 0) {
+    explodeBomb();   /* no CT left to defuse */
+  } else if (spec) {
+    showBanner("AI MURIT",
+      "APASĂ E = INTRI ÎN " + spec.name.toUpperCase() +
+      " · BANII/ARMA RĂMÂN LA EL", 2.6, "#ff6a4d");
+  } else if (bomb.state === "planted") {
+    showBanner("YOU DIED", isCT()
+      ? "BOMB IS TICKING AT " + bomb.site + " — COECHIPIERII DEFUSEAZĂ"
+      : "BOMB IS TICKING AT " + bomb.site + " — HOPE THEY CAN'T DEFUSE", 2.4, "#ff6a4d");
+  } else if (matesAlive() > 0) {
+    showBanner("AI MURIT", "COECHIPIERII CONTINUĂ · " + matesAlive() +
+      (isCT() ? " ÎN VIAȚĂ · APĂRĂ SITE-URILE"
+              : " ÎN VIAȚĂ · UNUL IA BOMBA ȘI PLANTEAZĂ"), 2.6, "#ff6a4d");
+  } else {
+    endRound("bots", "YOU DIED", isCT() ? "TERRORIȘTII AU LUAT SITE-UL"
+                                        : "THE BOTS HOLD THE SITE");
+  }
+  updateHUD();
 }
 function damageMate(mate, dmg, fromBot) {
+  if (isControlled(mate)) { damagePlayer(dmg, fromBot); return; }
   if (!mate.alive || game.phase !== "live") return;
-  mate.hp -= dmg; drawBar(mate);
+  var absorbRate = mate.armor > 0 ? 0.5 : 0;
+  var absorbed = Math.min(mate.armor || 0, dmg * absorbRate);
+  mate.armor = Math.max(0, (mate.armor || 0) - absorbed);
+  if (fromBot)
+    recordDamage(mate, fromBot,
+      Math.min(Math.max(0, mate.hp), dmg - absorbed));
+  mate.hp -= (dmg - absorbed);
+  drawBar(mate);
   if (mate.hp <= 0) {
     mate.hp = 0; mate.alive = false; mate.deathT = 0; mate.bar.visible = false;
-    mate.deaths++;
-    if (fromBot) { fromBot.kills++; fromBot.money = clamp((fromBot.money || 0) + 300, 0, 16000); }
-    killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") +
-      '</span> ▸ <span class="you">' + mate.name + '</span>');
+    mate.deaths++; mate.diedLast = true;
+    if (fromBot) { fromBot.kills++; creditBot(fromBot, 300); }
+    killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
+      (fromBot ? awardAssist(findAssister(mate.dmgBy, fromBot, mate)) : "") +
+      ' ▸ <span class="you">' + mate.name + "</span>");
     burst(tmpV.set(mate.group.position.x, 1.3, mate.group.position.z), 18, 2.4, 1);
+    if (bomb.carrier === mate) passBombToMate();
+    if (takeover.spectate === mate) {
+      var next = pickSpectate(mates.indexOf(mate));
+      setSpectate(next);
+      if (next && !player.alive && game.phase === "live")
+        showBanner(mate.name.toUpperCase() + " A CĂZUT",
+          "APASĂ E = INTRI ÎN " + next.name.toUpperCase(), 2.2, "#ff6a4d");
+    }
+    refreshMateVisibility();
     if (!player.alive && matesAlive() === 0 && game.phase === "live") {
       if (bomb.state === "planted" && isCT()) explodeBomb();
       else if (bomb.state !== "planted")
@@ -3301,9 +3936,9 @@ function botShoot(bot, dist, target) {
   var muzzlePos = new THREE.Vector3();
   bot.flash.getWorldPosition(muzzlePos);
   var isPlayer = !target || target.isPlayer;
+  if (target && target.isRemote) isPlayer = false;
   var tx = isPlayer ? player.pos.x : target.group.position.x;
   var tz = isPlayer ? player.pos.z : target.group.position.z;
-  if (target && target.isRemote) isPlayer = false;
   var moving = isPlayer && player.speedMag > 1.2;
   var chance = game.cfg.hit * clamp(1.18 - dist / 52, 0.42, 1.12)
     * (moving ? 0.7 : 1) * (isPlayer && player.crouch ? 0.78 : 1) *
@@ -3314,6 +3949,7 @@ function botShoot(bot, dist, target) {
     tracer(muzzlePos, chest, 0xff9a5e);
     if (target && target.isRemote) {
       var rdmg = rand(game.cfg.dmg[0], game.cfg.dmg[1]);
+      recordDamage(target, bot, rdmg);
       target.hp -= rdmg; drawBar(target);
       if (window.__mpQueueHit) window.__mpQueueHit(rdmg, bot.name);
       if (target.hp <= 0 && target.alive) killBot(target, false, bot);
@@ -3331,6 +3967,7 @@ function botShoot(bot, dist, target) {
 
 /* ---------- bot AI ---------- */
 function updateBot(bot, dt) {
+  if (bot.mpControlled) return; /* guest human is driving this body */
   if (!bot.active) return;
   if (!bot.alive) {
     bot.blindMark.visible = false;
@@ -3346,7 +3983,7 @@ function updateBot(bot, dt) {
   var foe = null, foeX = player.pos.x, foeZ = player.pos.z;
   var dist = player.alive ? Math.hypot(player.pos.x - p.x, player.pos.z - p.z) : 999;
   mates.forEach(function (m) {
-    if (!m.active || !m.alive) return;
+    if (!m.active || !m.alive || isControlled(m)) return;
     var md = Math.hypot(m.group.position.x - p.x, m.group.position.z - p.z);
     if (md < dist) { dist = md; foe = m; foeX = m.group.position.x; foeZ = m.group.position.z; }
   });
@@ -3522,7 +4159,7 @@ function updateBot(bot, dt) {
   }
   /* separation from other bots + player */
   mates.forEach(function (o) {
-    if (!o.active || !o.alive) return;
+    if (!o.active || !o.alive || isControlled(o)) return;
     var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
     var sd = Math.hypot(sx, sz);
     if (sd > 0.001 && sd < 0.95) { p.x += sx / sd * (0.95 - sd) * 0.5; p.z += sz / sd * (0.95 - sd) * 0.5; }
@@ -3559,6 +4196,7 @@ function mateShoot(mate, enemy, dist) {
     tracer(muzzlePos, chest, 0x7dd8ff);
     var head = Math.random() < 0.16;
     var mdmg = head ? rand(70, 110) : rand(14, 30);
+    recordDamage(enemy, mate, mdmg);
     enemy.hp -= mdmg;
     drawBar(enemy);
     if (enemy.isRemote && window.__mpQueueHit) window.__mpQueueHit(mdmg, mate.name);
@@ -3574,6 +4212,16 @@ function mateShoot(mate, enemy, dist) {
 }
 function updateMate(mate, dt) {
   if (!mate.active) return;
+  if (isControlled(mate)) {
+    /* you are driving this body; keep its record in sync */
+    mate.group.position.set(player.pos.x, 0, player.pos.z);
+    mate.yaw = player.yaw + Math.PI;
+    mate.group.rotation.y = mate.yaw;
+    mate.hp = Math.max(0, player.hp);
+    mate.armor = Math.max(0, player.armor);
+    mate.bar.visible = false;
+    return;
+  }
   if (!mate.alive) {
     mate.blindMark.visible = false;
     mate.deathT += dt;
@@ -3622,8 +4270,8 @@ function updateMate(mate, dt) {
       moveZ = ux * mate.strafeDir * (holding ? 0.25 : 0.9) +
               uz * (holding ? 0 : push);
       speed = game.cfg.speed * 0.85;
-      if (mate.order === "follow" && player.alive) {
-        var pd = Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
+      if (mate.order === "follow" && (player.alive || takeover.spectate)) {
+        var pd = Math.hypot(followTarget(mate).x - p.x, followTarget(mate).z - p.z);
         if (pd > 7.5) { /* keep up with the player, shoot on the move */
           var ft = followTarget(mate);
           var fdx2 = ft.x - p.x, fdz2 = ft.z - p.z;
@@ -3646,8 +4294,8 @@ function updateMate(mate, dt) {
          mate's own lane; bomb carrier / planted bomb override */
       var target, arrive = 2.0, facePoint = null;
       var objSpeed = Math.max(game.cfg.speed * 0.95, 3.5);
-      var carrier = !isCT() && !player.alive && bomb.state === "carried" &&
-        mates.filter(function (m) { return m.active && m.alive; })[0] === mate;
+      var carrier = !isCT() && bomb.state === "carried" &&
+        bomb.carrier === mate;
       if (bomb.state === "planted" && isCT() && !bomb.playerDefusing &&
           mateDefuser() === mate) {
         /* closest CT teammate runs to the bomb and defuses (10s) */
@@ -3663,11 +4311,11 @@ function updateMate(mate, dt) {
         var s1 = Math.hypot(SITES[1].x - p.x, SITES[1].z - p.z);
         target = s0 < s1 ? SITES[0] : SITES[1];
         arrive = 1.6;
-      } else if (mate.order === "follow" && player.alive) {
+      } else if (mate.order === "follow" && (player.alive || takeover.spectate)) {
         var ft2 = followTarget(mate);
         target = ft2; arrive = 0.9;
         facePoint = { x:ft2.faceX, z:ft2.faceZ };
-        var pd2 = Math.hypot(player.pos.x - p.x, player.pos.z - p.z);
+        var pd2 = Math.hypot(ft2.x - p.x, ft2.z - p.z);
         objSpeed = clamp(3.6 + pd2 * 0.32, 4.2, 6.3);
       } else if (mate.order === "hold" || mate.order === "regroup") {
         target = { x:mate.holdX, z:mate.holdZ }; arrive = 0.8;
@@ -3744,7 +4392,7 @@ function updateMate(mate, dt) {
     }
   }
   mates.concat(bots).forEach(function (o) {
-    if (o === mate || !o.active || !o.alive) return;
+    if (o === mate || !o.active || !o.alive || isControlled(o)) return;
     var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
     var sd = Math.hypot(sx, sz);
     if (sd > 0.001 && sd < 0.95) {
@@ -3821,7 +4469,8 @@ function updatePlayer(dt) {
       if (!(inv.current === "knife" && keys[" "])) player.bhopBoost = 0;
     }
   }
-  var eyeTarget = !player.alive ? 0.55 : crouching ? 1.12 : 1.65;
+  var eyeTarget = takeover.spectate ? 1.65
+    : !player.alive ? 0.55 : crouching ? 1.12 : 1.65;
   player.eyeNow = lerp(player.eyeNow, eyeTarget, 1 - Math.exp(-12 * dt));
   if (player.grounded && player.speedMag > 0.6) {
     var prevBob = player.bobPhase;
@@ -3834,9 +4483,23 @@ function updatePlayer(dt) {
   player.shake = Math.max(0, player.shake - dt * 1.6);
   var shX = (Math.random() - 0.5) * player.shake * 0.05;
   var shY = (Math.random() - 0.5) * player.shake * 0.05;
-  camera.position.set(player.pos.x + shX, player.eyeNow + player.jumpY + bobY + shY, player.pos.z);
-  camera.rotation.set(player.pitch, player.yaw,
-    -ix * 0.011 + (player.alive ? 0 : 0.5) + (Math.random() - 0.5) * player.shake * 0.03);
+  if (takeover.spectate && takeover.spectate.alive) {
+    /* first-person spectate: through the teammate's eyes until E */
+    var sp2 = takeover.spectate.group.position;
+    var sBob = Math.abs(Math.sin(takeover.spectate.walkPhase)) * 0.04;
+    camera.position.set(sp2.x, 1.65 + sBob, sp2.z);
+    camera.rotation.set(-0.03, takeover.spectate.yaw + Math.PI, 0);
+  } else {
+    camera.position.set(player.pos.x + shX, player.eyeNow + player.jumpY + bobY + shY, player.pos.z);
+    camera.rotation.set(player.pitch, player.yaw,
+      -ix * 0.011 + (player.alive ? 0 : 0.5) + (Math.random() - 0.5) * player.shake * 0.03);
+  }
+  if (takeover.active && takeover.mate) {
+    takeover.mate.group.position.set(player.pos.x, 0, player.pos.z);
+    takeover.mate.yaw = player.yaw + Math.PI;
+    takeover.mate.hp = Math.max(0, player.hp);
+    takeover.mate.armor = Math.max(0, player.armor);
+  }
 
   /* weapon feel */
   weapon.recoil = Math.max(0, weapon.recoil - dt * 9);
@@ -3940,17 +4603,21 @@ function drawRadar() {
     g.arc(X(m.group.position.x), Y(m.group.position.z), W * 0.023, 0, TAU);
     g.fill();
     g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 1.5; g.stroke();
-    if (m.order === "follow" || m.order === "regroup") {
-      g.strokeStyle = "#57ff8a"; g.lineWidth = 2;
+    if (m.order === "follow" || m.order === "regroup" ||
+        isControlled(m) || takeover.spectate === m) {
+      g.strokeStyle = isControlled(m) ? "#ffd34d" : "#57ff8a"; g.lineWidth = 2;
       g.beginPath();
       g.arc(X(m.group.position.x), Y(m.group.position.z), W * 0.034, 0, TAU);
       g.stroke();
     }
   });
-  /* player arrow */
+  /* player arrow (on the body you are in / watching) */
+  var arrowX = takeover.spectate ? takeover.spectate.group.position.x : player.pos.x;
+  var arrowZ = takeover.spectate ? takeover.spectate.group.position.z : player.pos.z;
+  var arrowYaw = takeover.spectate ? takeover.spectate.yaw + Math.PI : player.yaw;
   g.save();
-  g.translate(X(player.pos.x), Y(player.pos.z));
-  g.rotate(-player.yaw);
+  g.translate(X(arrowX), Y(arrowZ));
+  g.rotate(-arrowYaw);
   g.fillStyle = "#57ff8a";
   g.beginPath();
   g.moveTo(0, -W * 0.045); g.lineTo(W * 0.03, W * 0.035);
@@ -4073,14 +4740,21 @@ function frameTick() {
     if (gunParts.zeusLed)
       gunParts.zeusLed.material.color.setHex(
         game.time < (inv.zeusReadyAt || 0) ? 0xff2a1a : 0x57ff8a);
+    if (takeover.spectate &&
+        (!takeover.spectate.active || !takeover.spectate.alive))
+      setSpectate(pickSpectate(mates.indexOf(takeover.spectate)));
     updatePlayer(dt);
     if (window.__mpIsGuest && window.__mpIsGuest()) {
       if (window.__mpMirrorTick) window.__mpMirrorTick(dt);
+      /* controlled mate body sync (takeover) still runs locally */
+      mates.forEach(function (m) { if (isControlled(m)) updateMate(m, dt); });
     } else {
       bots.forEach(function (b) { updateBot(b, dt); });
       mates.forEach(function (m) { updateMate(m, dt); });
       if (window.__mpHostTick) window.__mpHostTick(dt);
     }
+    renderAliveBar();
+    updateTakeoverUI();
     updateGrenades(dt);
     updateEffects(dt);
    }
@@ -4122,6 +4796,7 @@ document.addEventListener("fullscreenchange", function () { setTimeout(handleRes
 /* ===== Multiplayer bridge (online version = this same game) ===== */
 window.CS3 = {
   game:game, player:player, bots:bots, mates:mates, remoteBot:remoteBot,
+  takeover:takeover, isControlled:isControlled, ownAlive:ownAlive, ownMoney:ownMoney,
   bomb:bomb, bombMesh:bombMesh, inv:function(){return inv;},
   startMatch:startMatch, showMenu:showMenu, setSide:setSide,
   buildMap:buildMap, resetRound:resetRound, endRound:endRound,

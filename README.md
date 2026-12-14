@@ -1,5 +1,42 @@
 # Counter Strike 3 — Multiplayer (gratis, pe Vercel)
 
+> ## 🎮 UPDATE — bot takeover + assist + cine mai e viu (offline = online)
+> Jocul online a fost sincronizat cu ultima versiune offline:
+> - **Bot takeover (5v5, și online):** mori → spectate pe un coechipier →
+>   apeși **E** (pe telefon butonul galben **INTRĂ ÎN BOT**, **Q** / **›** = alt
+>   coechipier) și joci în locul lui runda aia, cu arma/viața/banii lui.
+>   Dacă mori și în el, apeși **E** iar și intri în următorul coechipier viu.
+>   **Banii și arma rămân la bot** runda următoare, nu la tine. La **1v1 nu
+>   există takeover** (nu sunt boți). Online, fiecare intră doar în boții
+>   echipei lui, iar prietenul te vede mișcându-te în corpul botului.
+> - **Assist:** 40+ damage sau flash pe un inamic + coechipierul îl omoară =
+>   **Killer + Assister** în killfeed (pe ambele ecrane online), coloana **A**
+>   în scoreboard (**Tab**) și **+$50** pentru assister.
+> - **Bara de sus** arată cine mai e viu din **ambele echipe** (morții gri,
+>   tu încercuit verde, botul în care ești aprins galben).
+> - **HUD telefon** reparat din offline (HP vizibil, fără suprapuneri) +
+>   repararea duelului din runda 2 rămâne valabilă.
+>
+> ### Fișiere de urcat pentru acest update (peste cele vechi, la rădăcina repo-ului)
+> - `public/index.html`, `public/style.css`, `public/game.js`,
+>   `public/mp.js`, `public/mp.css`, `lib/server.js`, `README.md`
+> Apoi **Commit changes** — Vercel redeployează singur; reîncarcă cu **Ctrl+F5**
+> pe laptop și închide/redeschide tab-ul pe telefon. Conturile/username-urile
+> rămân; nu trebuie refăcut nimic în Vercel/Supabase.
+
+> ## 🔧 UPDATE — reparat duelul din runda 2 + HUD telefon
+> - **Bug reparat:** din runda 2, cel de pe laptop îl vedea pe cel de pe telefon
+>   întins pe jos (mort) și nu putea trage în el. Acum prietenul **respawnează
+>   viu, în picioare, cu 100 HP** la fiecare rundă, pe ambele ecrane, iar
+>   loviturile vechi din runda trecută nu mai ajung în runda nouă.
+> - **HUD telefon reparat:** bara de HP nu mai e ascunsă sub radar, iar scorul,
+>   sloturile 1-5 și muniția nu se mai suprapun pe telefonul ținut orizontal.
+>
+> ### Fișiere de urcat pentru acest update (peste cele vechi, la rădăcina repo-ului)
+> - `public/game.js`, `public/mp.js`, `public/mp.css`, `lib/server.js`, `README.md`
+> Apoi **Commit changes** — Vercel redeployează singur; reîncarcă cu **Ctrl+F5**
+> pe laptop și închide/redeschide tab-ul pe telefon.
+
 > ## ⚠️ UPDATE IMPORTANT — jocul online ESTE acum jocul offline
 > Versiunea veche online era un joc simplificat, diferit de cel offline. **Am reconstruit-o:**
 > acum online joci **exact jocul offline** (aceleași hărți Dust 2 / Mirage, meniu, sloturi 1-5,
@@ -112,11 +149,14 @@ username pe orice dispozitiv, nu se poate schimba.
   **4** de mai multe ori = schimbi grenada, **3 de două ori** = Zeus (charge 15s),
   **E** ținut = plantează/defuse, **F** inspect, **Z apoi 1-6** radio
   (1 Follow me, 2 Go go go, 3 Hold, 4 Go A, 5 Go B, 6 Need backup),
-  **Space** ținut cu cuțitul = bunny hop, **Tab** scoreboard, **R** reload.
+  **Space** ținut cu cuțitul = bunny hop, **Tab** scoreboard (K/A/D/$), **R** reload.
+  Mori în 5v5: **E** = intri în coechipierul bot (iar **E** pentru următorul
+  dacă mori și în el), **Q** = alt coechipier la spectate.
   No-scope cu AWP/SSG: fără țintă, glonțul zboară în sus/random. Săritura = spread mare.
 - **Telefon:** ține-l întins (landscape), joystick stânga, tragi cu degetul pe ecran
   pentru țintă, butoane FIRE/SCOPE/JUMP/RELOAD/E/INSPECT/BUY, atinge **radarul**
-  pentru comenzile radio, sloturile se ating sus în colț.
+  pentru comenzile radio, sloturile se ating sus în colț. Mori în 5v5:
+  butonul galben **INTRĂ ÎN BOT** = joci în locul coechipierului.
 
 ## Rulare locală (test pe laptopul tău)
 

@@ -19,10 +19,10 @@
     <div id="midbox">
       <div id="timer">1:55</div>
       <div id="roundLabel">ROUND 1/24 · FIRST TO 13</div>
-      <div id="alivePips"></div>
     </div>
     <div class="side" id="sideBots"><div class="lbl" id="sideBotsLbl">CT</div><div class="num" id="scoreBots">0</div></div>
   </div>
+  <div id="aliveBar" class="plate" aria-label="Cine mai e viu"></div>
   <canvas id="radar" width="268" height="268" aria-label="Map radar — tap for radio commands" title="Radio commands (Z)"></canvas>
   <div id="radarHint">📻 <span class="pc-only">Z = RADIO</span><span class="touch-only">TAP RADAR = RADIO</span></div>
   <div id="radioMenu" role="menu" aria-label="Radio commands">
@@ -61,6 +61,14 @@
   <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
   <div id="hitmarker"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>
   <div id="banner"><div id="bannerTitle">ROUND 1</div><div id="bannerSub">ELIMINATE ALL BOTS</div></div>
+  <div id="takeoverPrompt">
+    <button type="button" id="takeoverBtn">
+      <span id="takeoverTitle">Apasă E ca să intri în bot</span>
+      <span id="takeoverSub">Joci în locul lui runda asta</span>
+    </button>
+    <button type="button" id="spectateNextBtn" aria-label="Alt coechipier">›</button>
+  </div>
+  <div id="controlChip"></div>
 
   <div id="vitals" class="plate">
     <div class="row">
@@ -173,11 +181,14 @@
       <div class="pc-only"><b>Z</b> radio, apoi <b>1</b> Follow me · <b>2</b> Go go go · <b>3</b> Hold · <b>4</b> Go A · <b>5</b> Go B · <b>6</b> Need backup — boții se împart pe lane-uri</div>
       <div class="pc-only"><b>Shift</b> sprint · <b>Space</b> jump (spread mare!) · <b>C</b> crouch · <b>F</b> inspect armă / cuțit · <b>Esc</b> pause</div>
       <div class="pc-only"><b>Bunny hop</b>: cuțit în mână + ține <b>Space</b> apăsat + A/D și mouse = viteză · <b>Tab</b> scoreboard</div>
+      <div class="pc-only"><b>Mori în 5v5?</b> Spectate pe coechipier, apoi <b>E</b> = intri în bot și joci în locul lui runda aia (<b>Q</b> = alt coechipier). Dacă mori și în el, apeși <b>E</b> iar pentru următorul. Banii și arma rămân la bot, nu la tine. Merge și online, fiecare în boții echipei lui.</div>
+      <div class="pc-only"><b>Assist</b>: faci 40+ damage sau flash pe un inamic și coechipierul îl omoară = <b>Killer + Assister</b> în killfeed, coloana <b>A</b> în scoreboard (Tab) și <b>+$50</b>.</div>
       <div class="pc-only"><b>Zeus</b>: cumpără-l, apoi <b>3 de două ori</b> · charge <b>15s</b> · <b>AWP/SSG no-scope</b>: fără țintă, glonțul zboară în sus</div>
       <div class="touch-only"><b>Telefon întins (landscape):</b> stick stânga mișcare, trage pe ecran ca să țintești</div>
       <div class="touch-only"><b>Telefon:</b> ține <b>FIRE</b> ca să tragi și <b>mișcă degetul pe FIRE / ecran</b> ca să țintești în același timp</div>
       <div class="touch-only">Apasă sloturile <b>1–5</b> sus în colț · <b>4</b> de mai multe ori = altă grenadă · <b>$</b> cumpără doar din spawn</div>
       <div class="touch-only"><b>Apasă pe radar</b> = radio: <b>Follow me</b>, Go go go, Hold, Go A, Go B, Need backup</div>
+      <div class="touch-only"><b>Mori în 5v5?</b> Apasă butonul galben <b>INTRĂ ÎN BOT</b> și joci în locul coechipierului runda aia; dacă mori și în el, intri în următorul. Banii și arma rămân la bot.</div>
       <div class="touch-only"><b>INSPECT</b> = îți arăți arma / cuțitul Butterfly (pe laptop: <b>F</b>)</div>
     </div>
   </div>
