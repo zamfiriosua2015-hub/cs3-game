@@ -2144,7 +2144,7 @@ var el = {};
 ["hud","scoreYou","scoreBots","timer","roundLabel","aliveBar","takeoverPrompt","takeoverBtn",
  "takeoverTitle","takeoverSub","spectateNextBtn","controlChip","killfeed","healthNum","armorNum",
  "healthFill","ammoNum","reloadMsg","banner","bannerTitle","bannerSub","hitmarker","dmgVin","lowHp",
- "crosshair","fpsNum","menu","pauseOverlay","endOverlay","pauseInfo","endKicker","endTitle","endSub",
+ "crosshair","dmgDir","freezeChip","fpsNum","menu","pauseOverlay","endOverlay","pauseInfo","endKicker","endTitle","endSub",
  "stKills","stHead","stAcc","stScore","joyBase","joyKnob","fireBtn","jumpBtn","reloadBtn","crouchBtn","scopeBtn",
  "soundBtn","pauseBtn","mouseHint","inspectBtn","buyOverlay","buyMoney","buyLoadout","buyGrid","buyBtn",
  "weaponName","moneyNum","nadeInfo","flashOverlay","bombStatus","plantBar","plantLabel",
@@ -2380,8 +2380,12 @@ function killfeed(html) {
   setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 3600);
 }
 var hitmarkTimer = null;
-function showHitmarker(kill) {
+function showHitmarker(kill, dmg) {
   el.hitmarker.className = "show" + (kill ? " kill" : "");
+  var dn = el.hitmarker.querySelector(".dmgNum");
+  if (!dn) { dn = document.createElement("span"); dn.className = "dmgNum";
+    el.hitmarker.appendChild(dn); }
+  dn.textContent = dmg ? "-" + Math.round(dmg) : "";
   clearTimeout(hitmarkTimer);
   hitmarkTimer = setTimeout(function () { el.hitmarker.className = ""; }, kill ? 260 : 130);
 }
@@ -2944,7 +2948,7 @@ function resetRound() {
   }
   resetBomb();
   game.timer = ROUND_TIME; lastTimerSec = -1;
-  game.phase = "freeze"; game.phaseT = 1.7;
+  game.phase = "freeze"; game.phaseT = window.__mpActive ? 5 : 1.7;
   var coarse = window.matchMedia && window.matchMedia("(pointer:coarse)").matches;
   showBanner((MAP_NAMES[game.map] || "DUST 2") + " · ROUND " + game.round,
     game.round === 1
@@ -2954,7 +2958,7 @@ function resetRound() {
           ? "MATCH POINT · " : "") +
         (isCT() ? "DEFEND A/B · DEFUSE CU E · " : "PLANT AT A/B OR ELIMINATE · ") +
         moneyFmt(inv.money) + " · B DIN SPAWN",
-    1.7, "#fff");
+    window.__mpActive ? 2.4 : 1.7, "#fff");
   updateHUD();
 }
 function startMatch() {
@@ -3748,7 +3752,7 @@ function shootPlayer(heavy) {
   else if (player.crouch && player.grounded) spread *= 0.7;
   spread = Math.max(0.0004, spread);
 
-  var pellets = w.pellets || 1, anyHit = false;
+  var pellets = w.pellets || 1, anyHit = false, mpAgg = null, shotDmg = 0;
   var muzzlePos = new THREE.Vector3();
   muzzleFlash.getWorldPosition(muzzlePos);
   for (var p = 0; p < pellets; p++) {
@@ -3780,21 +3784,26 @@ function shootPlayer(heavy) {
       else if (w.cls === "smg" || w.cls === "pistol")
         dmg *= clamp(1 - Math.max(0, hitDist - 20) * 0.011, 0.5, 1);
       recordDamage(hitBot, shooterIdentity(), dmg);
-      hitBot.hp -= dmg;
+      hitBot.hp -= dmg; shotDmg += dmg;
       drawBar(hitBot);
-      if (window.__mpOnHit) window.__mpOnHit(hitBot, dmg, hitPart === "head");
+      if (window.__mpOnHit) {
+        if (!mpAgg) mpAgg = { bot: hitBot, dmg: 0, head: false };
+        mpAgg.dmg += dmg; mpAgg.head = mpAgg.head || hitPart === "head";
+      }
       burst(end, hitPart === "head" ? 16 : 10, 2.0, 0.8);
       if (hitBot.hp <= 0 && hitBot.alive) {
-        showHitmarker(true);
+        showHitmarker(true, shotDmg);
         killBot(hitBot, hitPart === "head");
       } else if (hitBot.alive) {
-        showHitmarker(false);
+        showHitmarker(false, shotDmg);
         if (hitPart === "head") sfx.headshot(); else sfx.hit();
       }
     } else if (p < 3) {
       burst(end, 6, 1.5, 0.7);
     }
   }
+  if (mpAgg && window.__mpOnHit)
+    window.__mpOnHit(mpAgg.bot, mpAgg.dmg, mpAgg.head, inv.current);
   if (anyHit) game.hits++;
   updateHUD();
 }
@@ -3811,7 +3820,18 @@ function damagePlayer(dmg, fromBot) {
     takeover.mate.hp = Math.max(0, player.hp);
     takeover.mate.armor = Math.max(0, player.armor);
   }
-  dmgVinA = Math.min(1, dmgVinA + 0.55);
+  dmgVinA = Math.min(1, dmgVinA + 0.85);
+  /* red arc pointing toward whoever shot you */
+  if (fromBot && fromBot.group && el.dmgDir) {
+    var ddx = fromBot.group.position.x - player.pos.x;
+    var ddz = fromBot.group.position.z - player.pos.z;
+    var rel = Math.atan2(ddx, ddz) + player.yaw + Math.PI;
+    el.dmgDir.style.transform = "rotate(" + rel + "rad)";
+    el.dmgDir.style.transition = "none"; el.dmgDir.style.opacity = 1;
+    requestAnimationFrame(function () {
+      el.dmgDir.style.transition = "opacity .55s"; el.dmgDir.style.opacity = 0;
+    });
+  }
   player.shake = Math.min(0.5, player.shake + 0.22);
   if (game.time - lastHurtSfx > 0.18) { sfx.hurt(); lastHurtSfx = game.time; }
   updateHUD();
@@ -4716,12 +4736,21 @@ function frameTick() {
     } else if (game.phase === "roundEnd") {
       game.phaseT -= dt;
       if (game.phaseT <= 0) {
-        if (game.scoreYou >= WIN_ROUNDS || game.scoreBots >= WIN_ROUNDS ||
+        if (window.__mpIsGuest && window.__mpIsGuest()) {
+          game.phaseT = 0.5; /* wait for host snapshot: next round */
+        } else if (game.scoreYou >= WIN_ROUNDS || game.scoreBots >= WIN_ROUNDS ||
             game.round >= MAX_ROUNDS) endMatch();
         else { game.round++; resetRound(); }
       }
     }
-    var sec = Math.ceil(bomb.state === "planted" ? bomb.timer : game.timer);
+    if (el.freezeChip) {
+      var fz = game.phase === "freeze";
+      el.freezeChip.style.display = fz ? "block" : "none";
+      if (fz) el.freezeChip.textContent = "⏳ FREEZE · CUMPĂRĂ (B) · " +
+        Math.ceil(game.phaseT);
+    }
+    var sec = Math.ceil(game.phase === "freeze" ? game.phaseT
+      : bomb.state === "planted" ? bomb.timer : game.timer);
     if (sec !== lastTimerSec) {
       lastTimerSec = sec;
       el.timer.textContent = Math.floor(sec / 60) + ":" + ("0" + (sec % 60)).slice(-2);

@@ -1,5 +1,17 @@
 # Counter Strike 3 — Multiplayer (gratis, pe Vercel)
 
+> ## 🩹 UPDATE — damage desync reparat + freeze time
+> - Un glonț = **un singur hit**: evenimentele au ID unic, duplicatele
+>   (poll-uri suprapuse/reîncercări) sunt ignorate pe server ȘI pe client.
+> - Loviturile primite se aplică **pe rând**, cu flash roșu, săgeată spre
+>   cel care trage și HP care scade vizibil în trepte (ex. Glock:
+>   100 → 74 → 48 → 22). Hitmarker-ul arată damage-ul (-26).
+> - **Freeze time 5 secunde** la început de rundă online: poți cumpăra
+>   (B), dar nu te miști și nu tragi — nimeni nu mai ajunge instant în
+>   spawn-ul celuilalt. Countdown-ul se vede sus pe ambele ecrane.
+> - Fișiere schimbate: `public/game.js`, `public/mp.js`, `public/mp.css`,
+>   `public/index.html`, `lib/server.js`, `README.md`.
+
 > ## 🎮 UPDATE — bot takeover + assist + cine mai e viu (offline = online)
 > Jocul online a fost sincronizat cu ultima versiune offline:
 > - **Bot takeover (5v5, și online):** mori → spectate pe un coechipier →

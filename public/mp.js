@@ -10,6 +10,9 @@ var account = null, match = null, since = 0, queue = [];
 var inviteTimer = null, matchTimer = null, lastSnapRound = 0, seenDeclined = {};
 var remoteTarget = null, mirrorTargets = { bots: [], mates: [] };
 var lastOppTakeover = -1, suppressFeed = false;
+var seenEvents = {}, evCounter = 0, pollBusy = false;
+var remoteDeadRound = -1; /* death latch: no revive until next round */
+var incomingQueue = [], incomingBusy = false;
 window.__mpOppTakeover = -1;
 
 function api(path, opts) {
@@ -141,6 +144,7 @@ function startMpMatch(view) {
     mySide: view.players[account.username].side
   };
   since = view.eventSeq || 0; queue = []; lastSnapRound = 0;
+  seenEvents = {}; incomingQueue = []; remoteDeadRound = -1;
   window.__mpActive = true;
   CS3.setMapDiffMode(view.map, view.difficulty, view.mode);
   CS3.setSide(match.mySide);
@@ -176,12 +180,17 @@ window.__mpIsGuest = function () { return !!(match && !match.host); };
    events queued last round so a late hit/died cannot kill a respawned
    player, and snap the friend model to his spawn, standing. */
 window.__mpOnRoundReset = function () {
-  queue = []; lastOppTakeover = -1; window.__mpOppTakeover = -1;
+  queue = []; incomingQueue = []; lastOppTakeover = -1; window.__mpOppTakeover = -1;
   if (!match) return;
   var sp = CS3.spawns()[match.mySide === "T" ? "CT" : "T"];
   remoteTarget = { x: sp.x, z: sp.z, yaw: sp.yaw, y: 0 };
 };
-function q(ev) { ev.round = CS3.game.round; queue.push(ev); }
+function q(ev) {
+  ev.round = CS3.game.round;
+  ev.id = account.username + "-" + Date.now() + "-" + (++evCounter) + "-" +
+    Math.floor(Math.random() * 1e9);
+  queue.push(ev);
+}
 
 function botSnap(list) {
   return list.map(function (b) {
@@ -194,7 +203,7 @@ function botSnap(list) {
 function hostSnapshot() {
   var g = CS3.game, bomb = CS3.bomb;
   return {
-    round: g.round, phase: g.phase, timer: Math.ceil(g.timer),
+    round: g.round, phase: g.phase, phaseT: +g.phaseT.toFixed(2), timer: Math.ceil(g.timer),
     scoreYou: g.scoreYou, scoreBots: g.scoreBots,
     bomb: { state: bomb.state, site: bomb.site, x: bomb.x, z: bomb.z,
       timer: Math.ceil(bomb.timer), wasPlanted: bomb.wasPlanted },
@@ -202,7 +211,8 @@ function hostSnapshot() {
   };
 }
 function pollMatch() {
-  if (!match) return;
+  if (!match || pollBusy) return;
+  pollBusy = true;
   var p = CS3.player, inv = CS3.inv();
   var body = {
     matchId: match.id, since: since,
@@ -222,13 +232,19 @@ function pollMatch() {
   };
   if (match.host) body.hostSnapshot = hostSnapshot();
   api("/api/match/state", { method: "POST", body: body })
-    .then(function (d) { applyMatchView(d.match); })
-    .catch(function () {});
+    .then(function (d) { pollBusy = false; applyMatchView(d.match); })
+    .catch(function () { pollBusy = false; });
 }
 function applyMatchView(view) {
   if (!match || view.id !== match.id) return;
   since = Math.max(since, view.eventSeq || 0);
-  (view.events || []).forEach(handleEvent);
+  (view.events || []).forEach(function (ev) {
+    var key = ev.id || ("seq" + ev.seq);
+    if (seenEvents[key]) return;          /* never apply one hit twice */
+    seenEvents[key] = 1;
+    incomingQueue.push(ev);
+  });
+  drainIncoming();
   var oppState = view.players[match.opp] && view.players[match.opp].state;
   if (oppState) {
     remoteTarget = { x: oppState.x, z: oppState.z, yaw: oppState.yaw, y: oppState.y || 0 };
@@ -263,22 +279,24 @@ function applyMatchView(view) {
     }
     if (!match.host && oppTake >= 0 && CS3.bots[oppTake])
       CS3.bots[oppTake].group.visible = false;
+    if (!r.alive && r.hp <= 0 && CS3.game.phase !== "freeze")
+      remoteDeadRound = Math.max(remoteDeadRound, CS3.game.round);
     if (match.host) {
-      /* host keeps authoritative remote hp (bot/player damage applied here);
-         only adopt death if guest reports dead and host still thinks alive
-         from a cause host did not see (own grenade etc.) */
-      if (oppState.alive && !r.alive && oppState.round === CS3.game.round &&
-          CS3.game.phase !== "roundEnd") {
-        /* guest respawned for this round but host model was still dead */
-        r.alive = true; r.hp = oppState.hp || 100; r.maxHp = 100; r.group.visible = true;
-        r.bar.visible = true; r.group.rotation.x = 0; CS3.drawBar(r);
-      } else if (!oppState.alive && r.alive && CS3.game.phase === "live" &&
+      /* Death is FINAL for the round. The old safety-net revive here
+         resurrected a just-killed guest from his stale alive=true poll,
+         so he had to be killed again and again. Respawn happens only
+         in resetRound() when the round number advances. */
+      if (!oppState.alive && r.alive && CS3.game.phase === "live" &&
           (oppState.round == null || oppState.round === CS3.game.round)) {
         r.hp = 0; CS3.killBot(r, false, { team: "mate", name: "—", kills: 0, money: 0 });
       }
       r.money = oppState.money || 0;
     } else if (oppState.round == null || oppState.round >= CS3.game.round) {
-      r.hp = oppState.hp; r.alive = oppState.alive;
+      if (remoteDeadRound >= CS3.game.round && oppState.alive &&
+          (oppState.round == null || oppState.round <= CS3.game.round)) {
+        /* stale alive=true from before the kill: stay dead this round */
+        r.hp = 0; r.alive = false;
+      } else { r.hp = oppState.hp; r.alive = oppState.alive; }
       if (r.alive) { r.group.rotation.x = 0; r.bar.visible = true; }
       r.kills = oppState.kills || 0; r.deaths = oppState.deaths || 0;
       r.assists = oppState.assists || 0;
@@ -291,10 +309,11 @@ function applySnapshot(s) {
   var g = CS3.game;
   if (s.round !== lastSnapRound) {
     if (lastSnapRound !== 0 && s.round > lastSnapRound) {
-      g.round = s.round;
+      g.round = s.round; remoteDeadRound = -1;
       lastOppTakeover = -1; window.__mpOppTakeover = -1;
       CS3.resetRound();           /* revive, respawn, buy time, loadout rules */
-      g.phaseT = 1.7;
+      g.phase = "freeze";
+      g.phaseT = Math.max(0.1, s.phaseT != null ? s.phaseT : 5);
       var r = CS3.remoteBot;
       r.active = true; r.alive = true; r.hp = r.maxHp = 100; r.group.visible = true;
       r.group.rotation.set(0, 0, 0);
@@ -306,6 +325,9 @@ function applySnapshot(s) {
   if (s.phase === "roundEnd" && g.phase !== "roundEnd") {
     g.phase = "roundEnd"; g.phaseT = 2.7;
     CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 2.7, "#ffd34d");
+  } else if (s.phase === "freeze") {
+    if (g.phase !== "live") { g.phase = "freeze";
+      if (s.phaseT != null) g.phaseT = s.phaseT; /* host clock wins */ }
   } else if (s.phase !== "roundEnd") {
     g.phase = s.phase;
   }
@@ -374,14 +396,20 @@ window.__mpHostTick = function (dt) {
 };
 
 /* ---------- combat events ---------- */
-window.__mpOnHit = function (bot, dmg, head) {
+function hitData(head, weapon) {
+  return { head: !!head, weapon: weapon || "",
+    fromX: +CS3.player.pos.x.toFixed(2), fromZ: +CS3.player.pos.z.toFixed(2) };
+}
+window.__mpOnHit = function (bot, dmg, head, weapon) {
   if (!match) return;
-  if (bot.isRemote) q({ type: "hit", target: match.opp, dmg: Math.round(dmg) });
+  if (bot.isRemote) q({ type: "hit", target: match.opp,
+    dmg: Math.round(dmg), data: hitData(head, weapon) });
   else if (!match.host) q({ type: "bothit", target: "mate" + bot.i,
-    dmg: Math.round(dmg), data: { head: !!head } });
+    dmg: Math.round(dmg), data: hitData(head, weapon) });
 };
 window.__mpQueueHit = function (dmg) {
-  if (match) q({ type: "hit", target: match.opp, dmg: Math.round(dmg) });
+  if (match) q({ type: "hit", target: match.opp, dmg: Math.round(dmg),
+    data: hitData(false, "") });
 };
 window.__mpOnPlayerDied = function (fromBot, takeoverBody) {
   if (!match) return;
@@ -421,7 +449,7 @@ window.__mpOnFlash = function (pos, owner) {
     q({ type: "flash" });
 };
 window.__mpCheckRoundEnd = function () {
-  if (!match || !match.host || CS3.game.phase !== "live") return;
+  if (!match || CS3.game.phase !== "live") return;
   var enemyAlive = CS3.bots.filter(function (b) { return b.active && b.alive; }).length +
     ((CS3.remoteBot.active && CS3.remoteBot.alive && lastOppTakeover < 0) ? 1 : 0);
   var teamAlive = ((CS3.ownAlive ? CS3.ownAlive() : CS3.player.alive) ? 1 : 0) +
@@ -437,13 +465,28 @@ window.__mpCheckRoundEnd = function () {
     } else CS3.endRound("bots", "ROUND LOST", "ECHIPA LUI " + match.opp + " CÂȘTIGĂ RUNDA");
   }
 };
+/* Apply incoming hits one at a time (~150ms apart) so HP visibly
+   steps down 100 -> 74 -> 48 -> 0 with a flash per hit, instead of
+   a whole burst landing in one frame as an instant death. */
+function drainIncoming() {
+  if (incomingBusy) return;
+  var ev = incomingQueue.shift();
+  if (!ev) return;
+  incomingBusy = true;
+  handleEvent(ev);
+  var wait = (ev.type === "hit" || ev.type === "bothit") ? 150 : 0;
+  setTimeout(function () { incomingBusy = false; drainIncoming(); }, wait);
+}
 function handleEvent(ev) {
   if (!match) return;
   if (ev.round != null && ev.round < CS3.game.round) return; /* last round */
 
   var r = CS3.remoteBot;
   if (ev.type === "hit") {
+    if (ev.data && ev.data.fromX != null)
+      r.group.position.set(ev.data.fromX, 0, ev.data.fromZ);
     CS3.damagePlayer(ev.dmg, r);
+    CS3.updateHUD();
   } else if (ev.type === "bothit" && match.host) {
     var idx = parseInt(String(ev.target).replace("mate", ""), 10);
     var mate = CS3.mates[idx];
@@ -452,12 +495,13 @@ function handleEvent(ev) {
       window.__mpCheckRoundEnd();
     }
   } else if (ev.type === "died") {
+    remoteDeadRound = Math.max(remoteDeadRound, CS3.game.round);
     if (r.alive) {
       r.hp = 0; r.alive = false;
       if (!(ev.data && ev.data.takeover)) r.deaths++;
       CS3.drawBar(r);
     }
-    if (match.host) window.__mpCheckRoundEnd();
+    window.__mpCheckRoundEnd();
   } else if (ev.type === "feed" && ev.data && ev.data.html) {
     suppressFeed = true;
     CS3.killfeed(safeFeedHtml(ev.data.html));
