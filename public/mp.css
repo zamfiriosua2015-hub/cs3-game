@@ -65,7 +65,7 @@
     padding:4px 9px; z-index:7; background:rgba(8,12,16,.72); }
   #ammoNum { font-size:22px; }
   #killfeed { top:calc(52px + env(safe-area-inset-top,0px)); }
-  #bombStatus { top:calc(96px + env(safe-area-inset-top,0px)); } /* below alive bar */
+  #bombStatus { display:none !important; } /* objective banner removed: covered phone screen */
 }
 
 /* Damage direction indicator: red arc rotated toward the shooter */

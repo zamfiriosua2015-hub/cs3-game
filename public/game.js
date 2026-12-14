@@ -1957,8 +1957,10 @@ function mateDefuser() {
 }
 function updateBombHUD() {
   if (!el.bombStatus) return;
+  /* Objective banner removed: it covered the phone screen.
+     Plant/defuse progress bar below stays. */
+  el.bombStatus.style.display = "none";
   var show = game.mode === "playing";
-  el.bombStatus.style.display = show ? "block" : "none";
   if (!show) { el.plantBar.style.display = "none"; return; }
   if (bomb.state === "planted") {
     var near = player.alive &&
