@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Counter Strike 3 — Multiplayer</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="logo">CS3 <span>COUNTER STRIKE 3</span></div>
+    <div id="userbox" class="hidden">
+      <div>Conectat ca: <b id="myUsername">—</b> <span class="online">● Online</span></div>
+      <button id="logoutBtn" class="btn small danger">LOG OUT</button>
+    </div>
+  </header>
+
+  <!-- AUTH -->
+  <section id="authScreen" class="panel center">
+    <h1>COUNTER STRIKE 3</h1>
+    <p class="sub">Multiplayer: duel 1 vs 1 sau 5 vs 5, echipa ta contra echipa prietenului.</p>
+    <a id="googleBtn" class="btn google" href="/api/auth/google">Continuă cu Google</a>
+    <div class="or">sau cu email + parolă</div>
+    <input id="authEmail" type="email" placeholder="Email" autocomplete="email">
+    <input id="authPassword" type="password" placeholder="Parolă (minim 6 caractere)" autocomplete="current-password">
+    <div class="row">
+      <button id="loginBtn" class="btn primary">LOGIN</button>
+      <button id="registerBtn" class="btn">CONT NOU</button>
+    </div>
+    <p id="authMsg" class="msg"></p>
+  </section>
+
+  <!-- USERNAME -->
+  <section id="usernameScreen" class="panel center hidden">
+    <h2>Alege-ți username-ul</h2>
+    <p class="sub">Username-ul este <b>unic și permanent</b>: dacă e luat, alegi altul.
+    După ce l-ai ales nu se mai poate schimba și rămâne același pe orice dispozitiv.</p>
+    <input id="usernameInput" maxlength="16" placeholder="Username (3-16, litere/cifre/_)">
+    <button id="claimBtn" class="btn primary">CONFIRMĂ USERNAME</button>
+    <p id="usernameMsg" class="msg"></p>
+  </section>
+
+  <!-- LOBBY -->
+  <main id="lobby" class="hidden">
+    <div class="grid">
+      <section class="panel">
+        <h2>⚔ DUEL 1 vs 1</h2>
+        <label>Username-ul prietenului</label>
+        <input id="friendUsername" maxlength="16" placeholder="ex: prieten123">
+        <div class="row">
+          <button id="invite1v1" class="btn primary">INVITĂ LA DUEL 1v1</button>
+          <button id="invite5v5" class="btn primary alt">INVITĂ LA 5 vs 5</button>
+        </div>
+        <p class="sub">La 5 vs 5: tu + 4 boți contra prietenului + 4 boți. Echipa ta vs echipa lui.</p>
+        <p id="inviteMsg" class="msg"></p>
+        <div id="outgoing"></div>
+      </section>
+
+      <section class="panel">
+        <h2>MECI</h2>
+        <label>Hartă</label>
+        <div class="seg" id="mapSeg">
+          <button data-v="dust2" class="on">Dust 2</button>
+          <button data-v="mirage">Mirage</button>
+        </div>
+        <label>Dificultate boți</label>
+        <div class="seg" id="diffSeg">
+          <button data-v="easy">Easy</button>
+          <button data-v="medium" class="on">Medium</button>
+          <button data-v="hard">Hard</button>
+        </div>
+        <label>Echipa ta</label>
+        <div class="seg" id="sideSeg">
+          <button data-v="T" class="on red">TERORIST 🧣 roșu</button>
+          <button data-v="CT" class="blue">COUNTER 🧣 albastru</button>
+        </div>
+        <div class="row">
+          <button id="practice1v1" class="btn">JOACĂ 1v1 CU BOT</button>
+          <button id="practice5v5" class="btn">JOACĂ 5v5 CU BOȚI</button>
+        </div>
+        <p class="sub">Controale laptop: WASD, mouse (click = blochează mouse-ul), click stânga tragi,
+        click dreapta scope, B cumpără (doar în spawn), 1-5 sloturi, 4 de mai multe ori = grenade,
+        3 de două ori = Zeus, E plantează/defuse, F inspect, Z + 1-6 radio, Space bunny hop cu cuțitul.
+        Pe telefon: joystick + butoane, atinge radarul pentru radio. Ține telefonul întins (landscape).</p>
+      </section>
+    </div>
+  </main>
+
+  <!-- INVITE POPUP -->
+  <div id="invitePopup" class="popup hidden">
+    <div class="popupCard">
+      <h3>🔔 INVITAȚIE PRIMITĂ</h3>
+      <p id="inviteText"></p>
+      <div class="row">
+        <button id="acceptBtn" class="btn accept">✓ ACCEPT</button>
+        <button id="declineBtn" class="btn decline">✕ DECLINE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME -->
+  <div id="gameWrap" class="hidden">
+    <canvas id="gameCanvas"></canvas>
+    <canvas id="radar" width="150" height="150"></canvas>
+    <div id="slots"></div>
+    <div id="hud">
+      <div id="hudLeft"><span id="hp">100 HP</span> <span id="armor">0</span> <span id="money">$800</span></div>
+      <div id="hudCenter"><span id="score">0 — 0</span><br><span id="roundInfo"></span></div>
+      <div id="hudRight"><span id="ammo"></span><br><span id="weaponName"></span></div>
+    </div>
+    <div id="crosshair">+</div>
+    <div id="scopeOverlay" class="hidden"></div>
+    <div id="flashOverlay"></div>
+    <div id="feed"></div>
+    <div id="centerMsg"></div>
+    <div id="progressWrap" class="hidden"><div id="progressBar"></div><span id="progressText"></span></div>
+    <div id="buyMenu" class="hidden"></div>
+    <div id="radioMenu" class="hidden"></div>
+    <div id="scoreboard" class="hidden"></div>
+    <button id="leaveBtn" class="btn small danger">IEȘI DIN MECI</button>
+    <div id="touchUI" class="hidden">
+      <div id="joystick"><div id="stick"></div></div>
+      <div id="touchBtns">
+        <button data-k="fire" class="big">FIRE</button>
+        <button data-k="scope">SCOPE</button>
+        <button data-k="jump">JUMP</button>
+        <button data-k="reload">RELOAD</button>
+        <button data-k="use">E PLANT/DEFUSE</button>
+        <button data-k="inspect">INSPECT</button>
+        <button data-k="buy">B BUY</button>
+      </div>
+    </div>
+    <div id="rotateOverlay" class="hidden"><div>📱 Întoarce telefonul<br><span>Joacă întins (landscape), ecran complet</span><br><button id="fsBtn" class="btn primary">ECRAN COMPLET</button></div></div>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

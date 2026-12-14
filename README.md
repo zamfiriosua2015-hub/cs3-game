@@ -1,0 +1,120 @@
+# Counter Strike 3 — Multiplayer (gratis, pe Vercel)
+
+Joc FPS multiplayer în browser: duel **1 vs 1** sau **5 vs 5** (echipa ta de boți contra
+echipa prietenului), Dust 2 / Mirage, Terorist (fular roșu, plantezi C4) sau
+Counter-Terorist (fular albastru, defuse kit), magazin cu prețuri CS2, Zeus, Butterfly
+Emerald, bunny hop, radio Z+1-6, inspect F. Cont cu Google sau email+parolă, username
+**unic și permanent**, invitații cu **Accept / Decline**.
+
+Totul merge pe planuri **gratuite**: Vercel (site + API) + Supabase (conturi/invitații/meciuri).
+
+---
+
+## Pasul 1 — Cont Vercel (gratis)
+
+1. Intră pe https://vercel.com/signup și alege **Continue with Google**.
+2. Alege planul **Hobby** (gratuit). Nu trebuie card.
+
+## Pasul 2 — Pune jocul online pe Vercel
+
+Varianta simplă (GitHub):
+1. Fă-ți cont gratuit pe https://github.com dacă nu ai.
+2. Creează un repository nou (ex: `cs3-multiplayer`), public sau privat.
+3. Urcă tot conținutul acestui folder în repository (butonul **Add file → Upload files**).
+4. În Vercel: **Add New → Project → Import** repository-ul.
+5. La **Project Name** scrie numele domeniului gratuit, ex: `cs3-game`
+   → site-ul va fi `https://cs3-game.vercel.app` (dacă numele e luat, încearcă
+   `playcs3`, `cs3-duel`, etc.). Framework Preset: **Other**. Nu schimba nimic altceva.
+6. Apasă **Deploy**. După ~1 minut ai linkul jocului.
+
+> Jocul merge imediat cu **email + parolă**, dar fără Pasul 3 conturile NU se salvează
+> permanent (serverless-ul uită datele). Fă Pasul 3 înainte să inviți prietenul.
+
+## Pasul 3 — Supabase gratuit (conturi + invitații + meciuri persistente)
+
+1. Intră pe https://supabase.com → **Start your project** → login cu GitHub/Google.
+2. **New project**: nume `cs3`, alege o parolă de bază de date (noteaz-o), regiune
+   cea mai apropiată (ex: Frankfurt). Plan **Free**.
+3. În proiect: meniul **SQL Editor → New query**, lipește tot conținutul fișierului
+   `supabase/schema.sql` din acest folder și apasă **Run**.
+4. Meniul **Settings → API**: copiază
+   - **Project URL** (ex: `https://abcd.supabase.co`)
+   - cheia **`service_role`** (secretă! nu o da nimănui, nu o pune în frontend)
+5. În Vercel: proiectul tău → **Settings → Environment Variables**, adaugă:
+   - `SUPABASE_URL` = Project URL
+   - `SUPABASE_SERVICE_KEY` = cheia service_role
+6. **Deployments → ⋯ pe ultimul deploy → Redeploy**.
+
+## Pasul 4 — Login cu Google (opțional, dar recomandat)
+
+Fără acest pas, butonul Google e ascuns și merge login cu email + parolă.
+
+1. Intră pe https://console.cloud.google.com → creează un proiect nou (ex: `cs3`).
+2. **APIs & Services → OAuth consent screen**: tip **External**, nume aplicație
+   `Counter Strike 3`, emailul tău la suport și developer contact. Salvează.
+   (Dacă cere "Test users", adaugă emailurile tale și ale prietenului sau apasă
+   **Publish app** ca să poată intra oricine.)
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
+   - Application type: **Web application**
+   - **Authorized redirect URIs** → Add URI:
+     `https://cs3-game.vercel.app/api/auth/google/callback`
+     (înlocuiește `cs3-game` cu domeniul tău real de pe Vercel)
+4. Copiază **Client ID** și **Client secret**.
+5. În Vercel → **Settings → Environment Variables**, adaugă:
+   - `GOOGLE_CLIENT_ID` = Client ID
+   - `GOOGLE_CLIENT_SECRET` = Client secret
+6. **Redeploy** din nou. Acum butonul „Continuă cu Google" apare pe prima pagină.
+
+După primul login (Google sau email), fiecare își alege **username-ul unic**.
+Dacă e luat, alege altul. Username-ul e **permanent**: același cont Gmail = același
+username pe orice dispozitiv, nu se poate schimba.
+
+## Pasul 5 — Cum joacă prietenul tău
+
+1. Îi trimiți linkul, ex: `https://cs3-game.vercel.app`
+2. El se loghează (Google sau email), își alege username-ul și ți-l spune.
+3. Tu scrii username-ul lui în căsuța **DUEL 1 vs 1**, alegi hartă/dificultate/echipă
+   și apeși **INVITĂ LA DUEL 1v1** sau **INVITĂ LA 5 vs 5**.
+4. Lui îi apare popup cu **ACCEPT / DECLINE**. Dacă dă Accept, intrați amândoi în meci:
+   tu ești echipa aleasă, el echipa opusă. La 5v5 fiecare are 4 boți în echipă.
+
+## Controale
+
+- **Laptop:** WASD mișcare, click pe joc = mouse blocat (pointer lock, întoarcere
+  nelimitată, Esc deblochează), click stânga tragi (poți mișca ținta în timp ce tragi),
+  click dreapta scope AWP/SSG/AUG/SG, **B** magazin (doar în spawn, primele 20s),
+  **1-5** sloturi (1 armă, 2 pistol, 3 cuțit/Zeus, 4 grenadă, 5 bombă/defuse),
+  **4** de mai multe ori = schimbi grenada, **3 de două ori** = Zeus (charge 15s),
+  **E** ținut = plantează/defuse, **F** inspect, **Z apoi 1-6** radio
+  (1 Follow me, 2 Go go go, 3 Hold, 4 Go A, 5 Go B, 6 Need backup),
+  **Space** ținut cu cuțitul = bunny hop, **Tab** scoreboard, **R** reload.
+  No-scope cu AWP/SSG: fără țintă, glonțul zboară în sus/random. Săritura = spread mare.
+- **Telefon:** ține-l întins (landscape), joystick stânga, tragi cu degetul pe ecran
+  pentru țintă, butoane FIRE/SCOPE/JUMP/RELOAD/E/INSPECT/BUY, atinge **radarul**
+  pentru comenzile radio, sloturile se ating sus în colț.
+
+## Rulare locală (test pe laptopul tău)
+
+Ai nevoie de Node.js 18+ (https://nodejs.org). În folderul proiectului:
+
+```
+node dev-server.js
+```
+
+Deschide http://localhost:3000 — pentru test multiplayer local, deschide două
+ferestre (una normală + una incognito), fă două conturi și invită-te.
+Local, fără variabile Supabase, datele stau în memorie (se pierd la restart).
+
+Test automat API: `npm test`
+
+## Cum funcționează (tehnic, pe scurt)
+
+- Frontend: HTML/CSS/JS + three.js (CDN), fără build step (`public/`).
+- API: o funcție serverless Vercel (`api/index.js` → `lib/server.js`), fără WebSocket:
+  sincronizarea meciului se face prin **polling** (~5 ori/secundă): poziție, viață,
+  lovituri, snapshot boți/rundă/bombă de la host (cel care invită simulează boții).
+- Date: un rând JSON în Supabase (`cs3_state`), scris doar de server cu service key.
+  Parolele sunt hash-uite (scrypt), sesiunea e cookie `httpOnly`.
+- Limitări cinstite: nu e CS2 — hărțile sunt layout-uri simplificate inspirate din
+  Dust 2/Mirage, polling-ul adaugă un pic de lag față de offline, iar rândul JSON unic
+  din Supabase e gândit pentru meciuri mici între prieteni, nu pentru mii de jucători.

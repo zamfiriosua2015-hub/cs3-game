@@ -1,0 +1,11 @@
+{
+  "name": "cs3-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Counter Strike 3 multiplayer - Vercel + Supabase free tier",
+  "scripts": {
+    "dev": "node dev-server.js",
+    "test": "node test/smoke.mjs"
+  },
+  "engines": { "node": ">=18" }
+}
