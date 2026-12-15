@@ -25,7 +25,11 @@
 >   Cumpărarea durează **20s în total**: 10s freeze + încă 10s după ce
 >   runda pornește (doar din spawn). Meniul de cumpărare **nu mai pune
 >   jocul pe pauză** — runda, boții și prietenul merg mai departe cât
->   cumperi; tu doar stai pe loc cât e meniul deschis.
+>   cumperi; tu doar stai pe loc cât e meniul deschis. Ceasul din
+   meniul de cumpărare arată live freeze/buy rămas. Online, freeze-ul
+   rundei 1 pornește abia când ambii jucători sunt în meci, ca să aibă
+   amândoi cele 10 secunde întregi. **Jump-throw**: grenada aruncată în aer (slot 4, săritură + click/FIRE) zboară mult mai departe, ca în CS2, și se vede și la prieten. **F** inspect merge și direct din
+   meniul de cumpărare (îl închide și arată arma).
 > - Fișiere schimbate: `public/game.js`, `public/mp.js`, `public/mp.css`,
 >   `public/index.html`, `lib/server.js`, `README.md`.
 
@@ -182,7 +186,7 @@ username pe orice dispozitiv, nu se poate schimba.
   Mori în 5v5: **E** = intri în coechipierul bot (iar **E** pentru următorul
   dacă mori și în el), **Q** = alt coechipier la spectate.
   No-scope cu AWP/SSG: fără țintă, glonțul zboară în sus/random; kill-ul fără scope arată mare **NO SCOPE!** pe ambele ecrane. Săritura = spread mare.
-  Bomba plantată explodează cu rază letală ~10m (damage până la 15m, ambele echipe);
+  Bomba plantată explodează cu rază letală ~14m (damage până la 22m, ambele echipe);
   HP-ul se colorează verde/galben/roșu după ce ți-ar face explozia la distanța curentă.
   După ce runda e decisă mai joci 3 secunde (mișcare/tragi/omori), apoi reset + freeze.
   În cele 3 secunde se arată **★ MVP**-ul rundei (killuri/damage/assist/plant/defuse/clutch,

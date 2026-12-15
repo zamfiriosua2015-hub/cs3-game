@@ -2075,7 +2075,7 @@ function openBuy() {
   mouseFire = false; btnFire = false;
   renderBuy();
   el.buyOverlay.classList.remove("hidden");
-  suppressLockPause = pointerLocked;
+  suppressLockPause = true; /* buy menu must NEVER pause via pointer lock */
   if (document.exitPointerLock) document.exitPointerLock();
 }
 function closeBuy() {
@@ -2160,9 +2160,19 @@ function throwGrenade(fromSlot) {
   camera.getWorldDirection(dir);
   mesh.position.copy(camera.position).addScaledVector(dir, 0.5);
   scene.add(mesh);
+  /* Jump-throw (CS2): throwing while airborne inherits your jump
+     velocity and gets extra power, so the grenade flies much farther.
+     Running throws inherit part of your movement too. Works with
+     click, G, and phone JUMP + FIRE on slot 4. */
+  var airborne = !player.grounded;
+  var power = airborne ? 19.5 : 15;
+  var vel = dir.multiplyScalar(power).add(new THREE.Vector3(0, airborne ? 4.4 : 3.2, 0));
+  vel.x += player.vel.x * (airborne ? 1 : 0.45);
+  vel.z += player.vel.z * (airborne ? 1 : 0.45);
+  if (airborne) vel.y += Math.max(0, player.vy) * 0.65;
   grenades.push({ type:type, mesh:mesh, owner:shooterIdentity(),
-    vel:dir.multiplyScalar(15).add(new THREE.Vector3(0, 3.2, 0)),
-    t:0, landed:false });
+    vel:vel, t:0, landed:false, jumpThrow:airborne });
+  if (window.__mpOnGrenade) window.__mpOnGrenade(type, mesh.position, vel);
   sfx.jump();
   weapon.recoil = 0.7;
   weapon.nextShot = game.time + 0.6;
@@ -2183,6 +2193,16 @@ function throwGrenade(fromSlot) {
   }
   updateHUD();
   return true;
+}
+/* Friend's grenade, synced for visuals only: damage/flash/smoke
+   effects arrive through their own synced events, never twice. */
+function spawnRemoteGrenade(type, x, y, z, vx, vy, vz) {
+  if (!nadeMeshGeo) nadeMeshGeo = new THREE.SphereGeometry(0.09, 10, 8);
+  var mesh = new THREE.Mesh(nadeMeshGeo, mat(NADE_COLORS[type] || 0x3f4a3a));
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  grenades.push({ type:type, mesh:mesh, owner:remoteBot, remote:true,
+    vel:new THREE.Vector3(vx, vy, vz), t:0, landed:false });
 }
 function explodeHE(pos, owner) {
   burst(pos, 46, 5.5, 1.4);
@@ -2274,7 +2294,8 @@ function updateGrenades(dt) {
       if (p.y <= 0.1) {
         p.y = 0.1;
         if (g.type === "molotov" || g.type === "incendiary") {
-          fires.push({ x:p.x, z:p.z, until:game.time + 6, tick:0, owner:g.owner });
+          if (!g.remote)
+            fires.push({ x:p.x, z:p.z, until:game.time + 6, tick:0, owner:g.owner });
           burst(p, 34, 3, 1.6); noiseBurst(0.4, 700, 0.4);
           scene.remove(g.mesh); grenades.splice(i, 1); continue;
         }
@@ -2285,7 +2306,8 @@ function updateGrenades(dt) {
     var fuse = g.type === "he" || g.type === "flash" ? 1.6 : 0.9;
     if ((g.landed && g.t > fuse) || g.t > 2.6) {
       var pos = g.mesh.position.clone(); pos.y = Math.max(pos.y, 0.6);
-      if (g.type === "he") explodeHE(pos, g.owner);
+      if (g.remote) { burst(pos, 26, 4, 1); noiseBurst(0.35, 900, 0.4); }
+      else if (g.type === "he") explodeHE(pos, g.owner);
       else if (g.type === "flash") popFlash(pos, g.owner);
       else if (g.type === "smoke") {
         spawnSmoke(pos.x, pos.z, SMOKE_TIME);
@@ -2293,7 +2315,8 @@ function updateGrenades(dt) {
       } else if (g.type === "decoy") {
         decoy = { x:pos.x, z:pos.z, until:game.time + 10, next:0 };
       } else if (g.type === "molotov" || g.type === "incendiary") {
-        fires.push({ x:pos.x, z:pos.z, until:game.time + 6, tick:0, owner:g.owner });
+        if (!g.remote)
+          fires.push({ x:pos.x, z:pos.z, until:game.time + 6, tick:0, owner:g.owner });
       }
       scene.remove(g.mesh); grenades.splice(i, 1);
     }
@@ -2514,14 +2537,14 @@ function plantBomb(site) {
   plantBombAt(site, player.pos.x, player.pos.z, "player");
   if (window.__mpOnPlant) window.__mpOnPlant(site);
 }
-/* C4 blast, CS2-style: lethal inside ~10m, heavy falloff 10-15m,
-   nothing beyond. Both teams take it. Host/solo applies the damage
+/* C4 blast, CS2-style: lethal inside ~14m, heavy falloff 14-22m,
+   nothing beyond. HP color preview uses this exact function. Both teams take it. Host/solo applies the damage
    authoritatively; the guest only plays the visual locally and gets
    his own damage as a hit event, his bots via the host snapshot. */
 function bombBlastDamage(dist) {
-  if (dist <= 10) return 500;
-  if (dist >= 15) return 0;
-  return Math.round(95 * (15 - dist) / 5);
+  if (dist <= 14) return 500;
+  if (dist >= 22) return 0;
+  return Math.round(95 * (22 - dist) / 8);
 }
 var bombKiller = { team:"enemy", name:"💣 C4", kills:0, money:0 };
 function explodeBomb() {
@@ -3663,7 +3686,7 @@ function showMenu() {
   placeBots(enemyCount()); placeMates();
 }
 function pauseGame() {
-  if (game.mode !== "playing") return;
+  if (game.mode !== "playing" || buyOpen) return; /* buy menu never pauses */
   closeRadio();
   buyOpen = false; el.buyOverlay.classList.add("hidden");
   game.mode = "paused";
@@ -3760,8 +3783,14 @@ function tryPointerLock() {
 document.addEventListener("pointerlockchange", function () {
   var was = pointerLocked;
   pointerLocked = document.pointerLockElement === renderer.domElement;
-  if (was && !pointerLocked && game.mode === "playing" && !suppressLockPause) pauseGame();
-  suppressLockPause = false;
+  /* Race that paused the game in the buy menu: a pending lock request
+     engages AFTER B was pressed, the engage event ate the suppress
+     flag, then Esc/unlock paused. Buy open = never pause, and the
+     suppress flag is only consumed by an actual unlock. */
+  if (was && !pointerLocked) {
+    if (game.mode === "playing" && !buyOpen && !suppressLockPause) pauseGame();
+    suppressLockPause = false;
+  }
 });
 document.addEventListener("mousemove", function (e) {
   mousePos.x = e.clientX; mousePos.y = e.clientY;
@@ -3827,6 +3856,7 @@ window.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
 window.addEventListener("keydown", function (e) {
   var k = (e.key || "").toLowerCase();
+  if (e.code === "KeyF") k = "f"; else if (e.code === "KeyB") k = "b";
   if (!k) return;
   if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
   keys[k] = true;
@@ -3836,6 +3866,7 @@ window.addEventListener("keydown", function (e) {
   if (k === "b") { if (buyOpen) closeBuy(); else openBuy(); return; }
   if (buyOpen) {
     if (k === "escape") closeBuy();
+    else if (k === "f" && !e.repeat) { closeBuy(); inspectWeapon(); }
     return;
   }
   if (k === "e" && !e.repeat && canTakeover()) { tryTakeover(); return; }
@@ -3848,7 +3879,7 @@ window.addEventListener("keydown", function (e) {
   }
   if (k === " ") jump();
   if (k === "r") startReload();
-  if (k === "f") inspectWeapon();
+  if (k === "f" && !e.repeat) inspectWeapon();
   if (k >= "1" && k <= "5") switchSlot(parseInt(k, 10));
   if (k === "q" && inv.last && inv.last !== inv.current) switchWeapon(inv.last);
   if (k === "g") throwGrenade(false);
@@ -4093,9 +4124,11 @@ function inspectWeapon() {
      weapon — butterfly flip, gun tilt, grenade/bomb turn, ~2.8s.
      Movement keeps working; firing cancels it. While the animation
      runs, inspect cannot be retriggered (silently — no message). */
-  if (game.mode !== "playing" || buyOpen || !player.alive) return;
+  if (game.mode !== "playing" || !player.alive) return;
   if (inspectT > 0) return;
+  if (buyOpen) closeBuy(); /* F right after buying = inspect the new gun */
   if (scopeLevel > 0) setScope(0);
+  applyWeaponView(); /* viewmodel must be visible for the animation */
   inspectT = INSPECT_TIME;
   if (inv.current === "knife") { knifeFlipT = INSPECT_TIME; knifeFlipDur = INSPECT_TIME; }
   sfx.click();
@@ -5280,7 +5313,9 @@ function frameTick() {
     });
     game.time += dt;
   } else if (game.mode === "playing") {
-   if (!orientationHold && game.buyTimeLeft > 0 &&
+   var freezeHold = game.phase === "freeze" && window.__mpFreezeHold &&
+     window.__mpFreezeHold();
+   if (!orientationHold && !freezeHold && game.buyTimeLeft > 0 &&
        (game.phase === "freeze" || game.phase === "live")) {
      game.buyTimeLeft -= dt;
      if (game.buyTimeLeft <= 0) {
@@ -5294,7 +5329,9 @@ function frameTick() {
     /* buy menu open does NOT pause: freeze/round timers, bots and the
        friend keep going; only your own movement/firing are blocked */
     game.time += dt;
-    if (game.phase === "freeze") {
+    if (game.phase === "freeze" && freezeHold) {
+      game.phaseT = FREEZE_TIME; /* waiting for friend: full 10s for both */
+    } else if (game.phase === "freeze") {
       game.phaseT -= dt;
       if (game.phaseT <= 0) { game.phase = "live"; }
     } else if (game.phase === "live") {
@@ -5321,6 +5358,14 @@ function frameTick() {
       el.freezeChip.style.display = fz ? "block" : "none";
       if (fz) el.freezeChip.textContent = "⏳ FREEZE · CUMPĂRĂ (B) · " +
         Math.ceil(game.phaseT);
+    }
+    var buyClockEl = document.getElementById("buyClock");
+    if (buyClockEl && buyOpen) {
+      buyClockEl.textContent = game.phase === "freeze"
+        ? "⏳ FREEZE " + Math.ceil(game.phaseT) + "s · BUY " +
+          Math.ceil(game.buyTimeLeft) + "s — jocul continuă"
+        : "▶ RUNDA MERGE · BUY " + Math.ceil(game.buyTimeLeft) +
+          "s — jocul continuă cât cumperi";
     }
     var sec = Math.ceil(game.phase === "freeze" || game.phase === "roundEnd"
       ? game.phaseT
@@ -5442,7 +5487,13 @@ window.CS3 = {
   plantBombAt:plantBombAt, explodeBomb:explodeBomb, drawBar:drawBar,
   showBanner:showBanner, showToast:showToast, killfeed:killfeed,
   showNoScopePop:showNoScopePop, bombBlastDamage:bombBlastDamage,
-  spawnSmoke:spawnSmoke,
+  spawnSmoke:spawnSmoke, inspectWeapon:inspectWeapon,
+  inspectState:function(){return {t:inspectT,knifeT:knifeFlipT,
+    gunRotY:gun.rotation.y,gunVisible:gun.visible,
+    knifeVisible:knifeMesh.visible};},
+  buyOpen:function(){return buyOpen;}, openBuy:openBuy, closeBuy:closeBuy,
+  throwGrenade:throwGrenade, spawnRemoteGrenade:spawnRemoteGrenade,
+  grenades:function(){return grenades;}, pauseGame:pauseGame,
   roundMvp:function(){return roundMvp;}, computeRoundMvp:computeRoundMvp,
   matchMvp:matchMvp, mvpBannerText:mvpBannerText,
   creditMvpKill:creditMvpKill, creditMvpPlant:creditMvpPlant,

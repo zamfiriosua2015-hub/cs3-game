@@ -11,6 +11,7 @@ var inviteTimer = null, matchTimer = null, lastSnapRound = 0, seenDeclined = {};
 var remoteTarget = null, mirrorTargets = { bots: [], mates: [] };
 var lastOppTakeover = -1, suppressFeed = false;
 var seenEvents = {}, evCounter = 0, pollBusy = false;
+var oppSeen = false, snapSeen = false;
 var remoteDeadRound = -1; /* death latch: no revive until next round */
 var matchStartedAt = 0, oppGoneWarned = false, lastMvpRound = 0;
 var incomingQueue = [], incomingBusy = false;
@@ -146,6 +147,7 @@ function startMpMatch(view) {
   };
   since = view.eventSeq || 0; queue = []; lastSnapRound = 0;
   matchStartedAt = Date.now(); oppGoneWarned = false;
+  oppSeen = false; snapSeen = false;
   seenEvents = {}; incomingQueue = []; remoteDeadRound = -1; lastMvpRound = 0;
   window.__mpActive = true;
   CS3.setMapDiffMode(view.map, view.difficulty, view.mode);
@@ -178,6 +180,15 @@ function stopMatch() {
 }
 window.__mpOnShowMenu = function () { if (match) stopMatch(); };
 window.__mpIsGuest = function () { return !!(match && !match.host); };
+/* Round-1 freeze starts only when BOTH clients are in: whoever enters
+   first used to burn the 10s freeze alone, so the other (or he, after
+   the host snapshot sync) saw only ~3s of freeze. Hold at 10s until
+   the friend is seen / first host snapshot arrives (15s safety). */
+window.__mpFreezeHold = function () {
+  if (!match || CS3.game.round !== 1) return false;
+  if (Date.now() - matchStartedAt > 15000) return false;
+  return match.host ? !oppSeen : !snapSeen;
+};
 /* Called from game.js resetRound() every round, both sides: drop combat
    events queued last round so a late hit/died cannot kill a respawned
    player, and snap the friend model to his spawn, standing. */
@@ -265,7 +276,7 @@ function applyMatchView(view) {
     }
   }
   var oppState = oppSlot && oppSlot.state;
-  if (oppState) {
+  if (oppState) { oppSeen = true;
     remoteTarget = { x: oppState.x, z: oppState.z, yaw: oppState.yaw, y: oppState.y || 0 };
     var r = CS3.remoteBot;
     r.assists = oppState.assists || 0;
@@ -325,6 +336,7 @@ function applyMatchView(view) {
   if (!match.host && view.hostSnapshot) applySnapshot(view.hostSnapshot);
 }
 function applySnapshot(s) {
+  snapSeen = true;
   var g = CS3.game;
   if (s.round !== lastSnapRound) {
     if (lastSnapRound !== 0 && s.round > lastSnapRound) {
@@ -484,6 +496,11 @@ window.__mpOnPlant = function (site) {
 window.__mpOnDefuse = function () {
   if (match && !match.host) q({ type: "defuse" });
 };
+window.__mpOnGrenade = function (type, pos, vel) {
+  if (match) q({ type: "nade", data: { t: type,
+    x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2),
+    vx: +vel.x.toFixed(2), vy: +vel.y.toFixed(2), vz: +vel.z.toFixed(2) } });
+};
 window.__mpOnSmoke = function (x, z) {
   if (match) q({ type: "smoke", data: { x: +x.toFixed(2), z: +z.toFixed(2) } });
 };
@@ -583,6 +600,9 @@ function handleEvent(ev) {
     }
   } else if (ev.type === "radio" && match.host) {
     if (CS3.applyRemoteRadio && ev.data) CS3.applyRemoteRadio(ev.data.n);
+  } else if (ev.type === "nade" && ev.data && CS3.spawnRemoteGrenade) {
+    CS3.spawnRemoteGrenade(ev.data.t, ev.data.x, ev.data.y, ev.data.z,
+      ev.data.vx, ev.data.vy, ev.data.vz);
   } else if (ev.type === "smoke" && ev.data) {
     CS3.spawnSmoke(ev.data.x, ev.data.z, 18);
   } else if (ev.type === "flash") {
