@@ -504,6 +504,9 @@ window.__mpOnGrenade = function (type, pos, vel) {
 window.__mpOnSmoke = function (x, z) {
   if (match) q({ type: "smoke", data: { x: +x.toFixed(2), z: +z.toFixed(2) } });
 };
+window.__mpOnSmokeHole = function (x, z) {
+  if (match) q({ type: "smokehole", data: { x: +x.toFixed(2), z: +z.toFixed(2) } });
+};
 window.__mpOnFlash = function (pos, owner) {
   if (!match) return;
   if (owner && owner !== "player" && !(CS3.isControlled && CS3.isControlled(owner)))
@@ -605,6 +608,8 @@ function handleEvent(ev) {
       ev.data.vx, ev.data.vy, ev.data.vz);
   } else if (ev.type === "smoke" && ev.data) {
     CS3.spawnSmoke(ev.data.x, ev.data.z, 18);
+  } else if (ev.type === "smokehole" && ev.data && CS3.clearSmokeHole) {
+    CS3.clearSmokeHole(ev.data.x, ev.data.z);
   } else if (ev.type === "flash") {
     var fo = $("flashOverlay");
     if (fo) { fo.style.transition = "none"; fo.style.opacity = 0.92;

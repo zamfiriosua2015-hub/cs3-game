@@ -1,5 +1,16 @@
 # Counter Strike 3 — Multiplayer (gratis, pe Vercel)
 
+> ## 🎯 UPDATE — CT-ul de la Mid Doors (Dust 2) nu mai e țintă gratuită
+> - Botul CT care ține mid-ul stă acum **în lateral, în spatele zidului**
+>   de la Mid Doors, nu fix în fața T spawn-ului prin golul ușilor.
+> - Face **peek** scurt la marginea ușilor (trage), apoi se retrage după
+>   zid câteva secunde — ca în CS2. Nu mai avansează în deschis pe
+>   linia de tragere și nu mai urmărește un inamic dispărut prin mid.
+> - La fel și coechipierul CT care ține mid-ul când joci tu CT în 5v5.
+> - **HE în smoke:** grenada HE explodată în/lângă un smoke face o
+>   **gaură în smoke ~2,6 secunde** (vezi și tragi prin ea, boții la
+>   fel), apoi smoke-ul se umple la loc. Sincronizat la prieten.
+
 > ## 🔍 UPDATE QA — verificat tot cu mai multe conturi de test
 > - Invitațiile dublate nu se mai creează; invitațiile pending expiră după 5 minute.
 > - Radio-ul oaspetelui (Z + 1-6 / tap radar) ajunge acum la boții simulați

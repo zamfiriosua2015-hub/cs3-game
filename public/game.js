@@ -657,17 +657,41 @@ function segHitsBox(x1, z1, x2, z2, c, pad) {
   }
   return true;
 }
+/* HE blast clears a temporary hole in a smoke: full strength for
+   ~1.8s, then the smoke refills over ~0.8s (total ~2.6s). */
+function smokeHoleStrength(hole) {
+  if (typeof game === "undefined") return 0;
+  var age = game.time - hole.born;
+  if (age < 0) return 1;
+  if (age < 1.8) return 1;
+  return clamp(1 - (age - 1.8) / 0.8, 0, 1);
+}
+function smokeBlocksLOS(sm, x1, z1, x2, z2) {
+  var dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz) || 1;
+  var t = clamp(((sm.x - x1) * dx + (sm.z - z1) * dz) / (len * len), 0, 1);
+  var px = x1 + dx * t - sm.x, pz = z1 + dz * t - sm.z;
+  if (px * px + pz * pz >= sm.r * sm.r) return false; /* misses smoke */
+  /* the blast cleared a volume: a sightline passing through that
+     volume (within the hole radius of its center) is clear, any
+     other line through the smoke stays blocked */
+  var holes = sm.holes || [];
+  for (var hi = 0; hi < holes.length; hi++) {
+    var h = holes[hi], str = smokeHoleStrength(h);
+    if (str <= 0.25) continue;
+    var hr = h.r * (0.35 + 0.65 * str);
+    var ht = clamp(((h.x - x1) * dx + (h.z - z1) * dz) / (len * len), 0, 1);
+    var hx = x1 + dx * ht - h.x, hz = z1 + dz * ht - h.z;
+    if (hx * hx + hz * hz < hr * hr) return false;
+  }
+  return true;
+}
 function hasLOS(x1, z1, x2, z2) {
   for (var i = 0; i < colliders.length; i++) {
     if (colliders[i].h > 1.45 && segHitsBox(x1, z1, x2, z2, colliders[i], 0)) return false;
   }
   if (typeof smokes !== "undefined") {
     for (var s = 0; s < smokes.length; s++) {
-      var c = smokes[s];
-      var dx = x2 - x1, dz = z2 - z1, len2 = dx * dx + dz * dz || 1;
-      var t = clamp(((c.x - x1) * dx + (c.z - z1) * dz) / len2, 0, 1);
-      var px = x1 + dx * t - c.x, pz = z1 + dz * t - c.z;
-      if (px * px + pz * pz < c.r * c.r) return false;
+      if (smokeBlocksLOS(smokes[s], x1, z1, x2, z2)) return false;
     }
   }
   return true;
@@ -1385,7 +1409,8 @@ function makeBot(i, team) {
     burstLeft:0, nextShot:0, strafeDir:1, strafeT:0, deathT:0, stuckT:0, blindT:0, lastPos:new THREE.Vector3(),
     order:null, route:null, routeIdx:0, speedMul:1, holdX:0, holdZ:0, faceX:0, faceZ:0,
     role:"hold", laneDef:null, rotateLaneDef:null, aiT:0, pushDelay:8, rotateAt:28,
-    peekT:3, peekOff:0, lastSeenX:0, lastSeenZ:0, lastSeenT:-99
+    peekT:3, peekOff:0, peekPhase:"hide", peekPhaseT:3, holdIsLane:false,
+    lastSeenX:0, lastSeenZ:0, lastSeenT:-99
   };
   g.traverse(function (m) { if (m.isMesh && m.userData.part) m.userData.bot = bot; });
   (team === "mate" ? mates : bots).push(bot);
@@ -2206,6 +2231,10 @@ function spawnRemoteGrenade(type, x, y, z, vx, vy, vz) {
 }
 function explodeHE(pos, owner) {
   burst(pos, 46, 5.5, 1.4);
+  /* CS2: HE exploding in/near a smoke blows a hole in it for a
+     few seconds, then the smoke refills. Synced to the friend. */
+  clearSmokeHole(pos.x, pos.z);
+  if (window.__mpOnSmokeHole) window.__mpOnSmokeHole(pos.x, pos.z);
   noiseBurst(0.5, 900, 0.7); tone(70, 0.45, 0.5, "triangle", 0, 38);
   muzzleLight.position.copy(pos); muzzleLight.intensity = 5;
   bots.concat(remoteBot.active ? [remoteBot] : []).forEach(function (b) {
@@ -2272,14 +2301,29 @@ function spawnSmoke(x, z, dur) {
         transparent:true, opacity:0.98 }));
     m.position.set(pf[0], i === 7 ? 3.1 : 1.55, pf[1]);
     m.scale.y = 0.78;
+    m.userData.puff = { bx:pf[0], by:m.position.y, bz:pf[1], br:pf[2] };
     group.add(m);
   });
   group.position.set(x, 0, z);
   group.scale.set(0.35, 0.5, 0.35);   /* blooms open */
   scene.add(group);
   smokes.push({ x:x, z:z, r:SMOKE_R, until:game.time + (dur || SMOKE_TIME),
-                born:game.time, mesh:group });
+                born:game.time, mesh:group, holes:[] });
   noiseBurst(0.5, 1200, 0.15, "bandpass");
+}
+var SMOKE_HOLE_R = 1.9, SMOKE_HOLE_TIME = 2.6;
+function clearSmokeHole(x, z) {
+  var cleared = 0;
+  smokes.forEach(function (sm) {
+    if (Math.hypot(x - sm.x, z - sm.z) < sm.r + 2.2) {
+      sm.holes = sm.holes || [];
+      sm.holes.push({ x:x, z:z, r:SMOKE_HOLE_R,
+                      born:game.time, until:game.time + SMOKE_HOLE_TIME });
+      if (sm.holes.length > 3) sm.holes.shift();
+      cleared++;
+    }
+  });
+  return cleared;
 }
 function updateGrenades(dt) {
   for (var i = grenades.length - 1; i >= 0; i--) {
@@ -2329,12 +2373,47 @@ function updateGrenades(dt) {
     var grow = clamp(age / 0.8, 0.35, 1);
     sm.mesh.scale.set(grow, 0.5 + 0.5 * grow, grow);
     var fade = left < 2 ? left / 2 : 1;
-    sm.mesh.children.forEach(function (m) { m.material.opacity = 0.98 * fade; });
+    /* HE holes: puffs near a hole shrink/fade and get pushed aside,
+       then refill as the hole strength decays */
+    sm.holes = (sm.holes || []).filter(function (h) {
+      return game.time < h.until;
+    });
+    sm.mesh.children.forEach(function (m) {
+      var base = m.userData.puff;
+      if (!base) { m.material.opacity = 0.98 * fade; return; }
+      var inf = 0, pushX = 0, pushZ = 0;
+      sm.holes.forEach(function (h) {
+        var str = smokeHoleStrength(h);
+        if (str <= 0) return;
+        var hx = (h.x - sm.x) / grow, hz = (h.z - sm.z) / grow;
+        var d = Math.hypot(base.bx - hx, base.bz - hz);
+        var reach = (h.r + base.br * 0.7) / grow;
+        var k = clamp(1 - d / reach, 0, 1) * str;
+        if (k > inf) {
+          inf = k;
+          var pd = d || 1;
+          pushX = (base.bx - hx) / pd; pushZ = (base.bz - hz) / pd;
+        }
+      });
+      var sc = 1 - 0.85 * inf;
+      m.scale.set(sc, 0.78 * sc, sc);
+      m.position.set(base.bx + pushX * inf * 0.9, base.by,
+                     base.bz + pushZ * inf * 0.9);
+      m.material.opacity = 0.98 * fade * (1 - 0.93 * inf);
+    });
     var eyeX = takeover.spectate ? takeover.spectate.group.position.x : player.pos.x;
     var eyeZ = takeover.spectate ? takeover.spectate.group.position.z : player.pos.z;
     var sd = Math.hypot(eyeX - sm.x, eyeZ - sm.z);
-    if (sd < sm.r + 0.6)
-      smokeInside = Math.max(smokeInside, clamp(1 - sd / (sm.r + 0.6), 0, 1) * fade);
+    if (sd < sm.r + 0.6) {
+      var insideAmt = clamp(1 - sd / (sm.r + 0.6), 0, 1) * fade;
+      sm.holes.forEach(function (h) {
+        var hd = Math.hypot(eyeX - h.x, eyeZ - h.z);
+        if (hd < h.r)
+          insideAmt *= 1 - 0.85 * smokeHoleStrength(h) *
+            clamp(1 - hd / h.r, 0, 1);
+      });
+      smokeInside = Math.max(smokeInside, insideAmt);
+    }
   }
   var so = $("smokeOverlay");
   if (so) so.style.opacity = game.mode === "playing" ? smokeInside.toFixed(2) : 0;
@@ -3196,7 +3275,12 @@ function laneDefs() {
       enemyPush:{x:1,z:-6}, enemyPushFace:{x:0,z:14} },
     { id:"mid", name:"Mid Doors", site:0,
       mateRoute:[{x:0,z:-5},{x:0,z:-12}],
-      enemyHold:{x:0,z:-13.5}, enemyFace:{x:0,z:8},
+      /* CT holds WEST of the doors, behind the wall segment — NOT
+         dead-center in the T-spawn sightline through the gap, where
+         he was a free first kill. He peeks the gap edge in short
+         bursts, then ducks back behind the wall. */
+      enemyHold:{x:-3.6,z:-12.4}, enemyFace:{x:0,z:8},
+      enemyPeek:{x:-0.9,z:-11.8},
       enemyPush:{x:0,z:1}, enemyPushFace:{x:0,z:22} },
     { id:"tunnels", name:"B Tunnels", site:1,
       mateRoute:[{x:-23.5,z:10},{x:-23.5,z:-2}],
@@ -3210,11 +3294,30 @@ function laneDefs() {
   /* authored in original layout units, scaled to the bigger map */
   lanes.forEach(function (l) {
     l.mateRoute.forEach(function (w) { w.x = ms(w.x); w.z = ms(w.z); });
-    ["enemyHold","enemyFace","enemyPush","enemyPushFace"].forEach(function (k) {
-      l[k].x = ms(l[k].x); l[k].z = ms(l[k].z);
-    });
+    ["enemyHold","enemyFace","enemyPush","enemyPushFace","enemyPeek"]
+      .forEach(function (k) {
+        if (l[k]) { l[k].x = ms(l[k].x); l[k].z = ms(l[k].z); }
+      });
   });
   return lanes;
+}
+/* peek/hide cycle for cover holds (Dust 2 mid): hide behind the
+   wall a few seconds, peek the angle briefly, duck back. Called
+   once per AI update; returns true while peeking out. */
+function tickPeek(bot, dt) {
+  if (!bot.peekPhase) { bot.peekPhase = "hide"; bot.peekPhaseT = rand(2.5, 4.5); }
+  bot.peekPhaseT -= dt;
+  if (bot.peekPhaseT <= 0) {
+    if (bot.peekPhase === "hide") {
+      bot.peekPhase = "peek"; bot.peekPhaseT = rand(1.3, 2.1);
+    } else {
+      bot.peekPhase = "hide"; bot.peekPhaseT = rand(2.5, 4.5);
+    }
+  }
+  return bot.peekPhase === "peek";
+}
+function resetPeek(bot) {
+  bot.peekPhase = "hide"; bot.peekPhaseT = rand(2.5, 4.5);
 }
 var SITE_OFFS = [[-2.5,2],[2.5,2],[0,3.2],[-3.5,-0.5]];
 function routeToSite(mate, lane) {
@@ -3253,7 +3356,7 @@ function placeBots(count) {
       ? others[(Math.random() * others.length) | 0] : b.laneDef;
     b.role = rolePool[roleOrder[i % rolePool.length]] || "hold";
     b.aiT = 0; b.pushDelay = rand(5, 15); b.rotateAt = rand(20, 38);
-    b.peekT = rand(2, 5); b.peekOff = 0; b.lastSeenT = -99;
+    b.peekT = rand(2, 5); b.peekOff = 0; resetPeek(b); b.lastSeenT = -99;
     b.order = null;
     b.group.rotation.set(0, 0, 0);
     if (isCT()) {
@@ -3300,6 +3403,7 @@ function placeMates() {
     navReset(m); m.repath = rand(0.1, 0.7);
     m.group.position.y = 0;
     m.seeing = false; m.react = 0; m.burstLeft = 0; m.nextShot = 0; m.blindT = 0;
+    resetPeek(m); m.holdIsLane = false;
     /* split: a different lane each, shuffled every round, until
        the player radios a different order */
     m.lane = order[i % lanes.length];
@@ -3312,7 +3416,7 @@ function placeMates() {
       m.group.position.set(hold.x, 0, hold.z);
       collide(m.group.position, 0.45);
       m.yaw = Math.atan2(face.x - hold.x, face.z - hold.z);
-      m.order = "hold"; m.route = null; m.routeIdx = 0;
+      m.order = "hold"; m.route = null; m.routeIdx = 0; m.holdIsLane = true;
       m.holdX = hold.x; m.holdZ = hold.z;
       m.faceX = face.x; m.faceZ = face.z;
     } else {
@@ -3444,7 +3548,7 @@ function giveRadioOrder(n) {
   var siteLanes = laneDefs().filter(function (l) { return l.site === siteIdx; });
   var laneOrder = shuffledIdx(siteLanes.length);
   alive.forEach(function (m, idx) {
-    m.order = cmd.key;
+    m.order = cmd.key; m.holdIsLane = false;
     m.path = []; m.pathIdx = 0; m.repath = 0; m.plantT = 0;
     m.speedMul = cmd.key === "rush" ? 1.45 : 1;
     if (cmd.key === "follow") {
@@ -4705,6 +4809,34 @@ function updateBot(bot, dt) {
       moveX = -uz * bot.strafeDir * game.cfg.strafe + ux * rangePush;
       moveZ = ux * bot.strafeDir * game.cfg.strafe + uz * rangePush;
       speed = game.cfg.speed * 0.82;
+      /* cover hold (Dust 2 mid): never charge down the sightline.
+         Peek-shoot from the gap edge, then duck back behind the
+         wall when the peek timer ends (still firing on the way). */
+      var peekLane = !isCT() && !planted
+        ? ((bot.laneDef && bot.laneDef.enemyPeek &&
+            (bot.role === "hold" ||
+             (bot.role === "push" && bot.aiT <= bot.pushDelay) ||
+             (bot.role === "rotate" && bot.aiT <= bot.rotateAt)))
+           ? bot.laneDef
+           : (bot.role === "rotate" && bot.aiT > bot.rotateAt &&
+              bot.rotateLaneDef && bot.rotateLaneDef.enemyPeek)
+             ? bot.rotateLaneDef : null)
+        : null;
+      if (peekLane && dist > 12 &&
+          Math.hypot(peekLane.enemyHold.x - p.x,
+                     peekLane.enemyHold.z - p.z) < 9) {
+        if (tickPeek(bot, dt)) {
+          moveX = -uz * bot.strafeDir * 0.35;
+          moveZ = ux * bot.strafeDir * 0.35;
+          speed = game.cfg.speed * 0.5;
+        } else {
+          var hx = peekLane.enemyHold.x - p.x,
+              hz = peekLane.enemyHold.z - p.z;
+          var hd = Math.hypot(hx, hz) || 1;
+          moveX = hx / hd; moveZ = hz / hd;
+          speed = game.cfg.speed * 0.95;
+        }
+      }
       /* shooting */
       if (bot.react <= 0 && game.time >= bot.nextShot) {
         if (bot.burstLeft <= 0) bot.burstLeft = game.cfg.burst;
@@ -4764,8 +4896,14 @@ function updateBot(bot, dt) {
           faceX = bot.faceX; faceZ = bot.faceZ;
           speedMul = bot.hasBomb ? 1.02 : 1.1;
         }
-      } else if (game.time - bot.lastSeenT < 7) {
-        /* lost sight: investigate where the foe was, then go back */
+      } else if (game.time - bot.lastSeenT < 7 &&
+                 !(!isCT() && bot.laneDef && bot.laneDef.enemyPeek &&
+                   bot.role === "hold" &&
+                   Math.hypot(bot.lastSeenX - p.x,
+                              bot.lastSeenZ - p.z) > 12)) {
+        /* lost sight: investigate where the foe was, then go back
+           (a cover-hold bot stays on his angle instead of chasing
+           a vanished foe out into the open) */
         tx = bot.lastSeenX; tz = bot.lastSeenZ;
         faceX = bot.lastSeenX; faceZ = bot.lastSeenZ;
         arriveDist = 1.6; speedMul = 1.08;
@@ -4790,13 +4928,23 @@ function updateBot(bot, dt) {
           dest = { x:foeX, z:foeZ }; face = { x:foeX, z:foeZ };
           arriveDist = 2.2; speedMul = 1.12;
         }
-        /* peek: shuffle the hold angle every few seconds */
-        bot.peekT -= dt;
-        if (bot.peekT <= 0) { bot.peekT = rand(2.5, 5); bot.peekOff = rand(-1.3, 1.3); }
-        var fdx = face.x - dest.x, fdz = face.z - dest.z;
-        var fl = Math.hypot(fdx, fdz) || 1;
-        tx = dest.x + (-fdz / fl) * bot.peekOff;
-        tz = dest.z + (fdx / fl) * bot.peekOff;
+        if (!isCT() && dest === lane.enemyHold && lane.enemyPeek) {
+          /* cover hold: hide behind the wall, peek the gap edge
+             for a moment, duck back — no random shuffle into the
+             open sightline */
+          var peekDest = tickPeek(bot, dt) ? lane.enemyPeek
+                                           : lane.enemyHold;
+          tx = peekDest.x; tz = peekDest.z;
+          speedMul = 1.15;
+        } else {
+          /* peek: shuffle the hold angle every few seconds */
+          bot.peekT -= dt;
+          if (bot.peekT <= 0) { bot.peekT = rand(2.5, 5); bot.peekOff = rand(-1.3, 1.3); }
+          var fdx = face.x - dest.x, fdz = face.z - dest.z;
+          var fl = Math.hypot(fdx, fdz) || 1;
+          tx = dest.x + (-fdz / fl) * bot.peekOff;
+          tz = dest.z + (fdx / fl) * bot.peekOff;
+        }
         faceX = face.x; faceZ = face.z;
       }
       var nr = navMove(bot, tx, tz, arriveDist,
@@ -4919,6 +5067,14 @@ function updateMate(mate, dt) {
       moveZ = ux * mate.strafeDir * (holding ? 0.25 : 0.9) +
               uz * (holding ? 0 : push);
       speed = game.cfg.speed * 0.85;
+      if (mate.holdIsLane && mate.laneDef && mate.laneDef.enemyPeek &&
+          dist > 12 && !tickPeek(mate, dt)) {
+        var mhx = mate.laneDef.enemyHold.x - p.x,
+            mhz = mate.laneDef.enemyHold.z - p.z;
+        var mhd = Math.hypot(mhx, mhz) || 1;
+        moveX = mhx / mhd; moveZ = mhz / mhd;
+        speed = game.cfg.speed * 0.95;
+      }
       if (mate.order === "follow" && (player.alive || takeover.spectate)) {
         var pd = Math.hypot(followTarget(mate).x - p.x, followTarget(mate).z - p.z);
         if (pd > 7.5) { /* keep up with the player, shoot on the move */
@@ -4968,6 +5124,9 @@ function updateMate(mate, dt) {
         objSpeed = clamp(3.6 + pd2 * 0.32, 4.2, 6.3);
       } else if (mate.order === "hold" || mate.order === "regroup") {
         target = { x:mate.holdX, z:mate.holdZ }; arrive = 0.8;
+        if (mate.holdIsLane && mate.laneDef && mate.laneDef.enemyPeek)
+          target = tickPeek(mate, dt) ? mate.laneDef.enemyPeek
+                                      : mate.laneDef.enemyHold;
         facePoint = { x:mate.faceX, z:mate.faceZ };
         objSpeed = mate.order === "regroup" ? 5.0 : objSpeed;
       } else {
@@ -5487,7 +5646,8 @@ window.CS3 = {
   plantBombAt:plantBombAt, explodeBomb:explodeBomb, drawBar:drawBar,
   showBanner:showBanner, showToast:showToast, killfeed:killfeed,
   showNoScopePop:showNoScopePop, bombBlastDamage:bombBlastDamage,
-  spawnSmoke:spawnSmoke, inspectWeapon:inspectWeapon,
+  spawnSmoke:spawnSmoke, clearSmokeHole:clearSmokeHole,
+  smokes:function(){return smokes;}, inspectWeapon:inspectWeapon,
   inspectState:function(){return {t:inspectT,knifeT:knifeFlipT,
     gunRotY:gun.rotation.y,gunVisible:gun.visible,
     knifeVisible:knifeMesh.visible};},
@@ -5499,6 +5659,7 @@ window.CS3 = {
   creditMvpKill:creditMvpKill, creditMvpPlant:creditMvpPlant,
   creditMvpDefuse:creditMvpDefuse, resetMvpRound:resetMvpRound,
   navMove:navMove, navDirectMove:navDirectMove, navReset:navReset,
+  hasLOS:hasLOS, tickPeek:tickPeek,
   findPath:findPath, laneDefs:laneDefs, routeToSite:routeToSite,
   colliders:function(){return colliders;}, pointBlocked:pointBlocked,
   updateBot:updateBot, updateMate:updateMate,
