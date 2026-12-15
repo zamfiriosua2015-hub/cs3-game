@@ -12,7 +12,7 @@ var remoteTarget = null, mirrorTargets = { bots: [], mates: [] };
 var lastOppTakeover = -1, suppressFeed = false;
 var seenEvents = {}, evCounter = 0, pollBusy = false;
 var remoteDeadRound = -1; /* death latch: no revive until next round */
-var matchStartedAt = 0, oppGoneWarned = false;
+var matchStartedAt = 0, oppGoneWarned = false, lastMvpRound = 0;
 var incomingQueue = [], incomingBusy = false;
 window.__mpOppTakeover = -1;
 
@@ -146,14 +146,14 @@ function startMpMatch(view) {
   };
   since = view.eventSeq || 0; queue = []; lastSnapRound = 0;
   matchStartedAt = Date.now(); oppGoneWarned = false;
-  seenEvents = {}; incomingQueue = []; remoteDeadRound = -1;
+  seenEvents = {}; incomingQueue = []; remoteDeadRound = -1; lastMvpRound = 0;
   window.__mpActive = true;
   CS3.setMapDiffMode(view.map, view.difficulty, view.mode);
   CS3.setSide(match.mySide);
   var un = $("username"); if (un) un.value = account.username;
   var r = CS3.remoteBot;
   r.name = opp; r.active = true; r.alive = true; r.hp = r.maxHp = 100;
-  r.kills = 0; r.deaths = 0; r.assists = 0; r.money = 800; r.group.visible = true;
+  r.kills = 0; r.deaths = 0; r.assists = 0; r.mvps = 0; r.money = 800; r.group.visible = true;
   r.dmgBy = {}; r.flashBy = null; lastOppTakeover = -1; window.__mpOppTakeover = -1;
   r.group.rotation.set(0, 0, 0);
   var sp = CS3.spawns()[match.mySide === "T" ? "CT" : "T"];
@@ -197,9 +197,10 @@ function q(ev) {
 function botSnap(list) {
   return list.map(function (b) {
     return { x: +b.group.position.x.toFixed(2), z: +b.group.position.z.toFixed(2),
+      y: +(b.jumpY || 0).toFixed(2),
       yaw: +b.yaw.toFixed(2), hp: Math.round(b.hp), alive: b.alive,
       active: b.active, name: b.name, kills: b.kills, deaths: b.deaths,
-      assists: b.assists || 0, money: b.money || 0 };
+      assists: b.assists || 0, mvps: b.mvps || 0, money: b.money || 0 };
   });
 }
 function hostSnapshot() {
@@ -208,6 +209,8 @@ function hostSnapshot() {
     round: g.round, phase: g.phase, phaseT: +g.phaseT.toFixed(2), timer: Math.ceil(g.timer),
     buyTimeLeft: +Math.max(0, g.buyTimeLeft).toFixed(2),
     scoreYou: g.scoreYou, scoreBots: g.scoreBots,
+    mvp: CS3.roundMvp ? CS3.roundMvp() : null,
+    playerMvps: g.mvps || 0, remoteMvps: CS3.remoteBot.mvps || 0,
     bomb: { state: bomb.state, site: bomb.site, x: bomb.x, z: bomb.z,
       timer: Math.ceil(bomb.timer), wasPlanted: bomb.wasPlanted },
     bots: botSnap(CS3.bots), mates: botSnap(CS3.mates)
@@ -224,7 +227,8 @@ function pollMatch() {
       hp: Math.round(p.hp), alive: p.alive, weapon: inv.current,
       side: match.mySide, money: CS3.ownMoney ? CS3.ownMoney() : inv.money,
       kills: CS3.game.kills, deaths: CS3.game.deaths,
-      assists: CS3.game.assists || 0, round: CS3.game.round,
+      assists: CS3.game.assists || 0, mvps: CS3.game.mvps || 0,
+      round: CS3.game.round,
       ownAlive: CS3.ownAlive ? CS3.ownAlive() : p.alive,
       takeover: !!(CS3.takeover && CS3.takeover.active),
       takeoverMate: CS3.takeover && CS3.takeover.active && CS3.takeover.mate
@@ -314,7 +318,7 @@ function applyMatchView(view) {
       } else { r.hp = oppState.hp; r.alive = oppState.alive; }
       if (r.alive) { r.group.rotation.x = 0; r.bar.visible = true; }
       r.kills = oppState.kills || 0; r.deaths = oppState.deaths || 0;
-      r.assists = oppState.assists || 0;
+      r.assists = oppState.assists || 0; r.mvps = oppState.mvps || 0;
       r.money = oppState.money || 0; CS3.drawBar(r);
     }
   }
@@ -340,9 +344,16 @@ function applySnapshot(s) {
   if (s.buyTimeLeft != null && s.phase !== "roundEnd")
     g.buyTimeLeft = s.buyTimeLeft;   /* 20s buy clock synced from host */
   if (s.phase === "roundEnd") {
-    /* host clock wins: 3s of continued play, synced on both screens */
-    if (g.phase !== "roundEnd")
-      CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 3, "#ffd34d");
+    /* host clock wins: 3s of continued play, synced on both screens.
+       Host-computed MVP (friend/bots included) shows in the same 3s;
+       counts are authoritative from the host snapshot. */
+    if (s.playerMvps != null) CS3.remoteBot.mvps = s.playerMvps;
+    if (s.remoteMvps != null) g.mvps = s.remoteMvps;
+    var mvpNew = s.mvp && s.mvp.round !== lastMvpRound;
+    if (mvpNew) lastMvpRound = s.mvp.round;
+    if (g.phase !== "roundEnd" || mvpNew)
+      CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 3,
+        "#ffd34d", s.mvp && CS3.mvpBannerText ? CS3.mvpBannerText(s.mvp) : "");
     g.phase = "roundEnd";
     if (s.phaseT != null) g.phaseT = Math.max(0.05, s.phaseT);
   } else if (s.phase === "freeze") {
@@ -379,7 +390,7 @@ function applyMirrorMeta(list, snaps) {
     b.active = s.active; b.group.visible = s.active;
     b.name = s.name; b.hp = s.hp; b.alive = s.alive;
     b.kills = s.kills; b.deaths = s.deaths;
-    b.assists = s.assists || 0;
+    b.assists = s.assists || 0; b.mvps = s.mvps || 0;
     if (!CS3.isControlled || !CS3.isControlled(b)) b.money = s.money || 0;
     CS3.drawBar(b);
   });
@@ -434,6 +445,7 @@ window.__mpOnHit = function (bot, dmg, head, weapon, noscope) {
 window.__mpQueueHit = function (dmg, fromName, opts) {
   if (!match) return;
   var data = hitData(false, opts && opts.bomb ? "bomb" : "");
+  data.fromName = fromName || "";
   if (opts && opts.bomb) data.bomb = true;
   q({ type: "hit", target: match.opp, dmg: Math.round(dmg), data: data });
 };
@@ -521,8 +533,16 @@ function handleEvent(ev) {
   if (ev.type === "hit") {
     if (ev.data && ev.data.fromX != null)
       r.group.position.set(ev.data.fromX, 0, ev.data.fromZ);
+    /* credit the actual bot who shot (MVP/killfeed), not just friend */
+    var shooter = r;
+    if (ev.data && ev.data.fromName && !(ev.data && ev.data.bomb)) {
+      var named = CS3.mates.concat(CS3.bots).filter(function (b) {
+        return b.active && b.name === ev.data.fromName;
+      })[0];
+      if (named) shooter = named;
+    }
     CS3.damagePlayer(ev.dmg, ev.data && ev.data.bomb
-      ? { team:"enemy", name:"💣 C4", kills:0, money:0 } : r,
+      ? { team:"enemy", name:"💣 C4", kills:0, money:0 } : shooter,
       { noscope: !!(ev.data && ev.data.noscope),
         bomb: !!(ev.data && ev.data.bomb) });
     CS3.updateHUD();
@@ -557,6 +577,7 @@ function handleEvent(ev) {
       CS3.plantBombAt(site, ev.data.x, ev.data.z, r);
   } else if (ev.type === "defuse" && match.host) {
     if (CS3.bomb.state === "planted") {
+      if (CS3.creditMvpDefuse) CS3.creditMvpDefuse(r);
       CS3.bomb.state = "defused"; CS3.bombMesh.visible = false;
       CS3.endRound("bots", "BOMB DEFUSED", match.opp.toUpperCase() + " A DEFUSAT BOMBA");
     }

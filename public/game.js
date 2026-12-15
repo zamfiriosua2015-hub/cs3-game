@@ -674,9 +674,19 @@ function hasLOS(x1, z1, x2, z2) {
 }
 function pathClear(x1, z1, x2, z2) {
   for (var i = 0; i < colliders.length; i++) {
-    if (segHitsBox(x1, z1, x2, z2, colliders[i], 0.5)) return false;
+    if (segHitsBox(x1, z1, x2, z2, colliders[i], 0.55)) return false;
   }
   return true;
+}
+function pointBlocked(x, z, pad) {
+  pad = pad == null ? 0.5 : pad;
+  if (Math.abs(x) > HALF - 0.5 || Math.abs(z) > HALF - 0.5) return true;
+  for (var i = 0; i < colliders.length; i++) {
+    var c = colliders[i];
+    if (x > c.x1 - pad && x < c.x2 + pad && z > c.z1 - pad && z < c.z2 + pad)
+      return true;
+  }
+  return false;
 }
 
 /* ---------- A* on a 2m grid (bots navigate the lanes) ---------- */
@@ -711,6 +721,13 @@ function nearestFree(gx, gz) {
   return [gx, gz];
 }
 function findPath(sx, sz, tx, tz) {
+  /* a target inside a crate/wall (guard ring, peek offset, site
+     offset) used to make bots push against it forever: aim at the
+     nearest reachable point instead */
+  if (pointBlocked(tx, tz, 0.5)) {
+    var nf = nearestFree(cellIndex(tx), cellIndex(tz));
+    tx = cellCenter(nf[0]); tz = cellCenter(nf[1]);
+  }
   var s = nearestFree(cellIndex(sx), cellIndex(sz));
   var t = nearestFree(cellIndex(tx), cellIndex(tz));
   var key = function (x, z) { return z * GRID_N + x; };
@@ -753,6 +770,263 @@ function findPath(sx, sz, tx, tz) {
   }
   return smooth;
 }
+/* ---------- bot navigation: anti-stuck ----------
+   Bots used to wedge on crates/walls/corners and push forever.
+   Now: progress is checked every ~1s; no progress while trying to
+   move -> sidestep (side with clearance) + hop + repath; still
+   stuck -> detour via an alternate waypoint; still stuck ->
+   backtrack / bigger detour. Separation steering + positional
+   separation keep bots from blocking each other in doors. */
+function navReset(bot) {
+  bot.path = []; bot.pathIdx = 0; bot.repath = rand(0.05, 0.5);
+  bot.navTx = null; bot.navTz = null; bot.navPathing = false;
+  bot.navDirX = 0; bot.navDirZ = 0;
+  bot.navCheckX = bot.group ? bot.group.position.x : 0;
+  bot.navCheckZ = bot.group ? bot.group.position.z : 0;
+  bot.navCheckT = 0; bot.navExpected = 0; bot.stuckCount = 0;
+  bot.sideT = 0; bot.sideX = 0; bot.sideZ = 0;
+  bot.detour = null; bot.detourT = 0; bot.wpT = 0;
+  bot.jumpY = 0; bot.jumpVy = 0; bot.navTrail = [];
+}
+function navOthers(bot) {
+  var out = [];
+  if (typeof mates !== "undefined") mates.forEach(function (o) { out.push(o); });
+  if (typeof bots !== "undefined") bots.forEach(function (o) { out.push(o); });
+  if (typeof remoteBot !== "undefined" && remoteBot.active) out.push(remoteBot);
+  return out.filter(function (o) {
+    return o !== bot && o.active && o.alive &&
+      !(typeof isControlled === "function" && isControlled(o));
+  });
+}
+function navSeparation(bot, dt) {
+  var p = bot.group.position;
+  navOthers(bot).forEach(function (o) {
+    var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
+    var sd = Math.hypot(sx, sz);
+    if (sd < 0.001) { /* exactly stacked: deterministic split */
+      var a = (bot.i + 1) * 2.4 + (bot.team === "mate" ? 0.7 : 0);
+      sx = Math.sin(a); sz = Math.cos(a); sd = 1;
+      p.x += sx * Math.min(0.4, dt * 3); p.z += sz * Math.min(0.4, dt * 3);
+    } else if (sd < 1.0) {
+      var push = Math.min((1.0 - sd) * 0.6, dt * 3.2);
+      p.x += sx / sd * push; p.z += sz / sd * push;
+    }
+  });
+  if (typeof player !== "undefined" && player.alive &&
+      !(typeof isControlled === "function" && isControlled(bot))) {
+    var px = p.x - player.pos.x, pz = p.z - player.pos.z;
+    var pd = Math.hypot(px, pz);
+    if (pd > 0.001 && pd < 1.05) {
+      var pp = Math.min(1.05 - pd, dt * 3.2);
+      p.x += px / pd * pp; p.z += pz / pd * pp;
+    }
+  }
+  collide(p, 0.45);
+}
+function navRepulsion(bot, moveX, moveZ, strength) {
+  var p = bot.group.position, rx = 0, rz = 0;
+  navOthers(bot).forEach(function (o) {
+    var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
+    var sd = Math.hypot(sx, sz);
+    if (sd > 0.001 && sd < 1.45) {
+      var w = (1.45 - sd) * strength;
+      rx += sx / sd * w; rz += sz / sd * w;
+      /* right-hand bias so two bots in a door pass, not deadlock */
+      rx += (-sz / sd) * w * 0.35 * ((bot.i % 2) ? 1 : -1);
+      rz += (sx / sd) * w * 0.35 * ((bot.i % 2) ? 1 : -1);
+    }
+  });
+  return [moveX + rx, moveZ + rz];
+}
+function navDetourPoint(bot, tx, tz, big) {
+  var p = bot.group.position;
+  var dx = tx - p.x, dz = tz - p.z, dl = Math.hypot(dx, dz) || 1;
+  dx /= dl; dz /= dl;
+  var base = Math.atan2(dx, dz), best = null, bestScore = -1e9;
+  var angles = [1.05, -1.05, 1.65, -1.65, 2.35, -2.35, Math.PI];
+  var radii = big ? [5.2, 4.2] : [3.6, 2.8];
+  /* backtrack candidate: somewhere we already managed to stand */
+  var trail = bot.navTrail || [];
+  for (var ti = trail.length - 1; ti >= 0; ti--) {
+    var tp = trail[ti];
+    if (Math.hypot(tp.x - p.x, tp.z - p.z) > 2.2 && !pointBlocked(tp.x, tp.z, 0.5))
+      return { x:tp.x, z:tp.z };
+  }
+  angles.forEach(function (off) {
+    radii.forEach(function (r) {
+      var x = p.x + Math.sin(base + off) * r;
+      var z = p.z + Math.cos(base + off) * r;
+      if (pointBlocked(x, z, 0.55)) return;
+      if (!pathClear(p.x, p.z, x, z)) return;
+      var score = -Math.hypot(tx - x, tz - z) - Math.abs(off) * 1.5;
+      if (score > bestScore) { bestScore = score; best = { x:x, z:z }; }
+    });
+  });
+  return best;
+}
+function navRecover(bot) {
+  var p = bot.group.position;
+  bot.stuckCount = (bot.stuckCount || 0) + 1;
+  bot.jumpVy = 3.6;                       /* hop, like a player would */
+  var dx = bot.navDirX, dz = bot.navDirZ;
+  var dl = Math.hypot(dx, dz);
+  if (dl < 0.01 && bot.navTx != null) {
+    dx = bot.navTx - p.x; dz = bot.navTz - p.z; dl = Math.hypot(dx, dz);
+  }
+  if (dl < 0.01) { dx = Math.sin(bot.yaw || 0); dz = Math.cos(bot.yaw || 0); dl = 1; }
+  dx /= dl; dz /= dl;
+  /* sidestep toward the side with actual clearance */
+  var sides = [1, -1];
+  if ((bot.stuckCount + bot.i) % 2) sides.reverse();
+  var chosen = sides[0];
+  for (var i = 0; i < 2; i++) {
+    var sx = -dz * sides[i], sz = dx * sides[i];
+    if (!pointBlocked(p.x + sx * 1.35, p.z + sz * 1.35, 0.45) &&
+        pathClear(p.x, p.z, p.x + sx * 1.35, p.z + sz * 1.35)) {
+      chosen = sides[i]; break;
+    }
+  }
+  bot.sideX = -dz * chosen; bot.sideZ = dx * chosen;
+  bot.sideT = 0.5;
+  bot.path = []; bot.pathIdx = 0; bot.repath = 0; bot.wpT = 0;
+  if (bot.stuckCount >= 2 && bot.navPathing && bot.navTx != null) {
+    var det = navDetourPoint(bot, bot.navTx, bot.navTz, bot.stuckCount >= 3);
+    if (det) { bot.detour = det; bot.detourT = 3.5; }
+    if (bot.stuckCount >= 4) bot.stuckCount = 2; /* keep trying, escalated */
+  }
+}
+function navFinish(bot, intendedSpeed, dt) {
+  /* jump physics (recovery hop) */
+  if (bot.jumpVy || bot.jumpY) {
+    bot.jumpY = (bot.jumpY || 0) + (bot.jumpVy || 0) * dt;
+    bot.jumpVy = (bot.jumpVy || 0) - 12 * dt;
+    if (bot.jumpY <= 0) { bot.jumpY = 0; bot.jumpVy = 0; }
+  }
+  var p = bot.group.position;
+  if (!(intendedSpeed > 0.5)) {
+    bot.navCheckX = p.x; bot.navCheckZ = p.z;
+    bot.navCheckT = 0; bot.navExpected = 0;
+    return;
+  }
+  bot.navExpected += intendedSpeed * dt;
+  bot.navCheckT += dt;
+  if (bot.navCheckT < 1.0) return;
+  var disp = Math.hypot(p.x - bot.navCheckX, p.z - bot.navCheckZ);
+  var expected = bot.navExpected;
+  bot.navCheckX = p.x; bot.navCheckZ = p.z;
+  bot.navCheckT = 0; bot.navExpected = 0;
+  if (expected > 1.2 && disp < Math.max(0.3, expected * 0.35)) {
+    navRecover(bot);
+  } else {
+    bot.stuckCount = 0;
+    if (disp > 0.6) {
+      bot.navTrail = bot.navTrail || [];
+      bot.navTrail.push({ x:p.x, z:p.z });
+      if (bot.navTrail.length > 8) bot.navTrail.shift();
+    }
+  }
+}
+function navIntegrate(bot, moveX, moveZ, speed, dt) {
+  var p = bot.group.position;
+  var ox = p.x, oz = p.z;
+  var mLen = Math.hypot(moveX, moveZ);
+  if (mLen > 0.01 && speed > 0) {
+    bot.navDirX = moveX / mLen; bot.navDirZ = moveZ / mLen;
+    p.x += moveX / mLen * speed * dt;
+    p.z += moveZ / mLen * speed * dt;
+    collide(p, 0.45);
+    bot.walkPhase += dt * speed * 2.3;
+  }
+  navSeparation(bot, dt);
+  navFinish(bot, mLen > 0.01 ? speed : 0, dt);
+  return Math.hypot(p.x - ox, p.z - oz);
+}
+function navIdle(bot, dt) {
+  if (bot.sideT > 0) bot.sideT -= dt;
+  navFinish(bot, 0, dt);
+  return 0;
+}
+/* direct movement (combat strafe): sidestep recovery + separation */
+function navDirectMove(bot, moveX, moveZ, speed, dt, tx, tz) {
+  bot.navPathing = false;
+  if (tx != null) { bot.navTx = tx; bot.navTz = tz; }
+  if (bot.sideT > 0) {
+    bot.sideT -= dt;
+    moveX = bot.sideX; moveZ = bot.sideZ;
+    speed = Math.max(speed, 3.4);
+  } else {
+    var rep = navRepulsion(bot, moveX, moveZ, 0.55);
+    moveX = rep[0]; moveZ = rep[1];
+  }
+  var moved = navIntegrate(bot, moveX, moveZ, speed, dt);
+  return { moved:moved, moveX:moveX, moveZ:moveZ, speed:speed };
+}
+/* pathing movement to a target: A* + waypoint timeout + detours */
+function navMove(bot, tx, tz, arrive, speed, dt) {
+  var p = bot.group.position;
+  bot.navPathing = true;
+  if (bot.navTx == null || Math.hypot(tx - bot.navTx, tz - bot.navTz) > 2.0) {
+    bot.path = []; bot.pathIdx = 0; bot.repath = 0; bot.wpT = 0;
+    bot.detour = null; bot.detourT = 0;
+  }
+  bot.navTx = tx; bot.navTz = tz;
+  var dist = Math.hypot(tx - p.x, tz - p.z);
+  if (dist <= arrive && !bot.detour) {
+    navIdle(bot, dt);
+    return { moved:0, moveX:0, moveZ:0, speed:0, arrived:true, dist:dist,
+             faceYaw:bot.yaw };
+  }
+  var gx = tx, gz = tz, gArrive = arrive;
+  if (bot.detour) {
+    bot.detourT -= dt;
+    if (bot.detourT <= 0 ||
+        Math.hypot(bot.detour.x - p.x, bot.detour.z - p.z) < 0.85) {
+      bot.detour = null; bot.detourT = 0;
+      bot.path = []; bot.pathIdx = 0; bot.repath = 0;
+    } else { gx = bot.detour.x; gz = bot.detour.z; gArrive = 0.85; }
+  }
+  if (bot.sideT > 0) {
+    bot.sideT -= dt;
+    var sm = navIntegrate(bot, bot.sideX, bot.sideZ,
+      Math.max(speed, 3.4), dt);
+    return { moved:sm, moveX:bot.sideX, moveZ:bot.sideZ, speed:speed,
+             arrived:false, dist:dist,
+             faceYaw:Math.atan2(bot.sideX, bot.sideZ) };
+  }
+  bot.repath -= dt;
+  if (bot.repath <= 0 || bot.pathIdx >= bot.path.length) {
+    bot.path = findPath(p.x, p.z, gx, gz);
+    bot.pathIdx = 0; bot.wpT = 0;
+    bot.repath = rand(0.85, 1.25);
+  }
+  var wp = bot.path[bot.pathIdx];
+  var moveX = 0, moveZ = 0;
+  if (wp) {
+    var wx = wp.x - p.x, wz = wp.z - p.z, wd = Math.hypot(wx, wz);
+    bot.wpT += dt;
+    if (wd < 0.75) {
+      bot.pathIdx++; bot.wpT = 0;
+      wp = bot.path[bot.pathIdx];
+      if (wp) { wx = wp.x - p.x; wz = wp.z - p.z; wd = Math.hypot(wx, wz); }
+    } else if (bot.wpT > 4 && bot.pathIdx < bot.path.length - 1) {
+      /* waypoint unreachable for 4s: skip it, don't push forever */
+      bot.pathIdx++; bot.wpT = 0; bot.repath = Math.min(bot.repath, 0.15);
+      wp = bot.path[bot.pathIdx];
+      if (wp) { wx = wp.x - p.x; wz = wp.z - p.z; wd = Math.hypot(wx, wz); }
+    }
+    if (wp && wd > 0.01) { moveX = wx / wd; moveZ = wz / wd; }
+  }
+  if (moveX === 0 && moveZ === 0) {
+    var txd = gx - p.x, tzd = gz - p.z, td = Math.hypot(txd, tzd) || 1;
+    moveX = txd / td; moveZ = tzd / td;
+  }
+  var rep = navRepulsion(bot, moveX, moveZ, 0.85);
+  moveX = rep[0]; moveZ = rep[1];
+  var moved = navIntegrate(bot, moveX, moveZ, speed, dt);
+  return { moved:moved, moveX:moveX, moveZ:moveZ, speed:speed,
+           arrived:false, dist:dist, faceYaw:Math.atan2(moveX, moveZ) };
+}
+
 /* ---------- audio (synthesised, no downloads) ---------- */
 var audio = { ctx:null, master:null, noise:null, muted:false };
 function initAudio() {
@@ -1099,6 +1373,7 @@ function makeBot(i, team) {
     i:i, team:team || "enemy",
     name:(team === "mate" ? MATE_NAMES[i % 4] : BOT_NAMES[i % 5]),
     kills:0, deaths:0, assists:0, money:800, lane:0, plantT:0,
+    mvps:0, rKills:0, rDmg:0, rAssists:0, rPlant:0, rDefuse:0, rClutch:0,
     armor:0, inv:null, mags:null, diedLast:false,
     dmgBy:{}, flashBy:null, flashAt:-99,
     group:g, legL:legL, legR:legR, armL:armL, armR:armR,
@@ -1157,7 +1432,8 @@ var game = {
   diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:20,
   matchType:"5v5", username:"Player", side:"T",
   round:1, scoreYou:0, scoreBots:0, timer:ROUND_TIME, phaseT:0, lossStreak:0,
-  kills:0, deaths:0, assists:0, headshots:0, shots:0, hits:0, time:0
+  kills:0, deaths:0, assists:0, headshots:0, shots:0, hits:0, time:0,
+  mvps:0, rKills:0, rDmg:0, rAssists:0, rPlant:0, rDefuse:0, rClutch:0
 };
 /* After the round is decided there are still 3 seconds of play
    (move / shoot / kill, CS2-style) before the reset; the result
@@ -1206,6 +1482,7 @@ function identityName(who) {
 }
 function recordDamage(victim, who, dmg) {
   if (!victim || !who || who === victim || !(dmg > 0)) return;
+  creditMvpDamage(who, dmg);
   if (!victim.dmgBy) victim.dmgBy = {};
   var k = identityKey(who);
   if (!victim.dmgBy[k]) victim.dmgBy[k] = { who:who, dmg:0, last:-99 };
@@ -1215,6 +1492,7 @@ function recordDamage(victim, who, dmg) {
 function recordPlayerDamage(who, dmg) {
   if (takeover.active) { recordDamage(takeover.mate, who, dmg); return; }
   if (!who || !(dmg > 0)) return;
+  creditMvpDamage(who, dmg);
   var k = identityKey(who);
   if (!playerDmgBy[k]) playerDmgBy[k] = { who:who, dmg:0, last:-99 };
   playerDmgBy[k].dmg += dmg;
@@ -1239,6 +1517,7 @@ function findAssister(dmgBy, killer, victim) {
 function awardAssist(info) {
   if (!info) return "";
   var who = info.who;
+  var mh = mvpHolder(who); mh.rAssists = (mh.rAssists || 0) + 1;
   if (who === "player") {
     game.assists++;
     /* your assist money is yours, even if you are inside a bot now */
@@ -1256,6 +1535,124 @@ function awardAssist(info) {
 function escHtml(t) {
   return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/* ---------- MVP (CS2-style) ----------
+   Per-round impact: kills, damage, assists, plant, defuse and
+   clutch kills (kills while last alive on your team). At round
+   end the best player of the WINNING team is MVP, shown during
+   the 3s of continued play; MVP count lives in the scoreboard
+   and the match MVP is shown on the end screen. Online the host
+   computes it and syncs it in the snapshot, so both screens —
+   friend and bots included — show the same MVP. */
+var roundMvp = null;
+function mvpHolder(who) { return who === "player" ? game : who; }
+function creditMvpDamage(who, dmg) {
+  if (!who || !(dmg > 0)) return;
+  if (who !== "player" && who.name === "💣 C4") return;
+  var h = mvpHolder(who);
+  h.rDmg = (h.rDmg || 0) + Math.min(dmg, 100);
+}
+function teamAliveCount(who) {
+  if (who === "player" || (who && who.team === "mate"))
+    return (ownAlive() ? 1 : 0) + matesAlive();
+  return bots.filter(function (b) {
+      return b.active && b.alive && !b.mpControlled;
+    }).length +
+    ((window.__mpActive && remoteBot.active && remoteBot.alive) ? 1 : 0);
+}
+function creditMvpKill(who) {
+  if (!who) return;
+  if (who !== "player" && who.name === "💣 C4") return;
+  var h = mvpHolder(who);
+  h.rKills = (h.rKills || 0) + 1;
+  if (teamAliveCount(who) <= 1) h.rClutch = (h.rClutch || 0) + 1;
+}
+function creditMvpPlant(who) {
+  if (!who) return;
+  var h = mvpHolder(who === "player" && takeover.active ? takeover.mate : who);
+  h.rPlant = (h.rPlant || 0) + 1;
+}
+function creditMvpDefuse(who) {
+  if (!who) return;
+  var h = mvpHolder(who === "player" && takeover.active ? takeover.mate : who);
+  h.rDefuse = (h.rDefuse || 0) + 1;
+}
+function resetMvpRound() {
+  roundMvp = null;
+  [game].concat(bots, mates, [remoteBot]).forEach(function (h) {
+    h.rKills = 0; h.rDmg = 0; h.rAssists = 0;
+    h.rPlant = 0; h.rDefuse = 0; h.rClutch = 0;
+  });
+}
+function mvpScore(h, alive) {
+  return (h.rKills || 0) * 100 + (h.rDmg || 0) * 0.5 +
+    (h.rAssists || 0) * 30 + (h.rPlant || 0) * 160 +
+    (h.rDefuse || 0) * 220 + (h.rClutch || 0) * 90 + (alive ? 15 : 0);
+}
+function mvpReason(h) {
+  var parts = [];
+  if (h.rKills) parts.push(h.rKills + (h.rKills === 1 ? " kill" : " killuri"));
+  if (h.rDefuse) parts.push("defuse");
+  if (h.rPlant) parts.push("plant");
+  if (h.rClutch) parts.push("clutch");
+  if (h.rAssists) parts.push(h.rAssists + " assist");
+  if (!parts.length && h.rDmg >= 40) parts.push(Math.round(h.rDmg) + " damage");
+  if (!parts.length) parts.push("impact în rundă");
+  return parts.join(" · ");
+}
+function computeRoundMvp(winner) {
+  if (roundMvp && roundMvp.round === game.round) return roundMvp;
+  var cands = [];
+  if (winner === "you") {
+    cands.push({ who:"player", h:game, name:game.username,
+                 alive:ownAlive() || takeover.active });
+    mates.forEach(function (m) {
+      if (m.active) cands.push({ who:m, h:m,
+        name:m.name + (isControlled(m) ? " (tu)" : ""), alive:m.alive });
+    });
+  } else {
+    if (window.__mpActive && remoteBot.active)
+      cands.push({ who:remoteBot, h:remoteBot, name:remoteBot.name,
+                   alive:remoteBot.alive });
+    bots.forEach(function (b) {
+      if (b.active && !(window.__mpActive && window.__mpOppTakeover === b.i))
+        cands.push({ who:b, h:b, name:b.name, alive:b.alive });
+    });
+  }
+  if (!cands.length) return null;
+  cands.forEach(function (c) { c.score = mvpScore(c.h, c.alive); });
+  cands.sort(function (a, b) {
+    return b.score - a.score || (b.h.rKills || 0) - (a.h.rKills || 0) ||
+      (b.h.rDefuse || 0) - (a.h.rDefuse || 0) ||
+      (b.h.rPlant || 0) - (a.h.rPlant || 0) ||
+      (b.h.rDmg || 0) - (a.h.rDmg || 0);
+  });
+  var best = cands[0];
+  best.h.mvps = (best.h.mvps || 0) + 1;
+  roundMvp = { round:game.round, name:best.name, team:winner,
+    reason:mvpReason(best.h), score:Math.round(best.score),
+    kills:best.h.rKills || 0, mvps:best.h.mvps };
+  return roundMvp;
+}
+function mvpBannerText(mvp) {
+  mvp = mvp || roundMvp;
+  return mvp ? "★ MVP: " + mvp.name + " — " + mvp.reason : "";
+}
+function matchMvp() {
+  var cands = [{ name:game.username, mvps:game.mvps || 0, kills:game.kills }];
+  mates.forEach(function (m) {
+    if (m.active || m.mvps) cands.push({ name:m.name, mvps:m.mvps || 0, kills:m.kills });
+  });
+  if (window.__mpActive && remoteBot.active)
+    cands.push({ name:remoteBot.name, mvps:remoteBot.mvps || 0, kills:remoteBot.kills });
+  bots.forEach(function (b) {
+    if (b.active || b.mvps) cands.push({ name:b.name, mvps:b.mvps || 0, kills:b.kills });
+  });
+  cands.sort(function (a, b) {
+    return b.mvps - a.mvps || b.kills - a.kills;
+  });
+  return cands[0];
 }
 
 /* ---------- CS2 weapons (Terrorist + Counter-Terrorist) ---------- */
@@ -2081,6 +2478,7 @@ function updateBombHUD() {
 }
 /* planter: "player", or a bot/mate object. Plant reward +$300. */
 function plantBombAt(site, x, z, planter) {
+  creditMvpPlant(planter);
   bomb.state = "planted"; bomb.site = site.name; bomb.wasPlanted = true;
   bomb.x = x; bomb.z = z; bomb.timer = 35; bomb.beepT = 0;
   bomb.planting = false; bomb.plantProgress = 0; bomb.defuseProgress = 0;
@@ -2230,6 +2628,7 @@ function updateBomb(dt) {
         if (defuser !== "player") defuser.defusing = true;
         bomb.defuseProgress += dt * rate;
         if (bomb.defuseProgress >= 1) {
+          creditMvpDefuse(defuser);
           bomb.state = "defused";
           bombMesh.visible = false;
           bomb.defusingBy = null; bomb.playerDefusing = false;
@@ -2259,9 +2658,9 @@ function updateBomb(dt) {
 var el = {};
 ["hud","scoreYou","scoreBots","timer","roundLabel","aliveBar","takeoverPrompt","takeoverBtn",
  "takeoverTitle","takeoverSub","spectateNextBtn","controlChip","killfeed","healthNum","armorNum",
- "healthFill","ammoNum","reloadMsg","banner","bannerTitle","bannerSub","hitmarker","dmgVin","lowHp",
+ "healthFill","ammoNum","reloadMsg","banner","bannerTitle","bannerSub","bannerMvp","hitmarker","dmgVin","lowHp",
  "crosshair","dmgDir","freezeChip","fpsNum","menu","pauseOverlay","endOverlay","pauseInfo","endKicker","endTitle","endSub",
- "stKills","stHead","stAcc","stScore","joyBase","joyKnob","fireBtn","jumpBtn","reloadBtn","crouchBtn","scopeBtn",
+ "stKills","stHead","stAcc","stScore","stMvp","joyBase","joyKnob","fireBtn","jumpBtn","reloadBtn","crouchBtn","scopeBtn",
  "soundBtn","pauseBtn","mouseHint","inspectBtn","buyOverlay","buyMoney","buyLoadout","buyGrid","buyBtn",
  "weaponName","moneyNum","nadeInfo","flashOverlay","bombStatus","plantBar","plantLabel",
  "plantFill","plantBtn","buyChip","toast","radar","scoreOverlay","scoreBody","scoreTitle","scoreBtn",
@@ -2273,33 +2672,34 @@ function renderScoreboard() {
     game.matchType === "5v5" ? "5 VS 5" : "SOLO";
   el.scoreTitle.textContent = (MAP_NAMES[game.map] || "") + " · " + modeLabel +
     " · " + game.scoreYou + " — " + game.scoreBots;
-  function row(name, k, a, d, money, cls, dead, extra) {
+  function row(name, k, a, d, mvps, money, cls, dead, extra) {
     return '<tr class="' + (dead ? "dead " : "") + (extra || "") +
       '"><td class="' + cls + '">' + escHtml(name) + "</td><td>" + k +
       "</td><td>" + a + "</td><td>" + d + "</td><td>" +
+      (mvps ? "★" + mvps : "0") + "</td><td>" +
       moneyFmt(money) + "</td></tr>";
   }
   var html = '<table class="scoreTable"><tr><th>ECHIPA TA · ' +
-    (isCT() ? "CT · FULAR ALBASTRU" : "T · FULAR ROȘU") + '</th><th>K</th><th>A</th><th>D</th><th>$</th></tr>';
+    (isCT() ? "CT · FULAR ALBASTRU" : "T · FULAR ROȘU") + '</th><th>K</th><th>A</th><th>D</th><th>MVP</th><th>$</th></tr>';
   html += row(game.username + (takeover.active ? " (tu · mort)" : " (tu)"),
-    game.kills, game.assists, game.deaths, ownMoney(), "teamYou", !ownAlive());
+    game.kills, game.assists, game.deaths, game.mvps || 0, ownMoney(), "teamYou", !ownAlive());
   mates.forEach(function (m) {
     if (!m.active) return;
     html += row(m.name + (isControlled(m) ? " (tu acum)"
                            : takeover.spectate === m ? " (spectate)" : "") +
                 (m.hasBomb && bomb.state === "carried" ? " 💣" : ""),
-      m.kills, m.assists || 0, m.deaths, m.money, "teamYou", !m.alive,
+      m.kills, m.assists || 0, m.deaths, m.mvps || 0, m.money, "teamYou", !m.alive,
       isControlled(m) ? "controlled" : "");
   });
   html += '<tr><th>BOȚI · ' +
-    (isCT() ? "T · FULAR ROȘU" : "CT · FULAR ALBASTRU") + '</th><th>K</th><th>A</th><th>D</th><th>$</th></tr>';
+    (isCT() ? "T · FULAR ROȘU" : "CT · FULAR ALBASTRU") + '</th><th>K</th><th>A</th><th>D</th><th>MVP</th><th>$</th></tr>';
   if (window.__mpActive && remoteBot.active)
     html += row(remoteBot.name + " (prieten)", remoteBot.kills, remoteBot.assists || 0,
-      remoteBot.deaths, remoteBot.money || 0, "teamBots", !remoteBot.alive);
+      remoteBot.deaths, remoteBot.mvps || 0, remoteBot.money || 0, "teamBots", !remoteBot.alive);
   bots.forEach(function (b) {
     if (window.__mpActive && window.__mpOppTakeover === b.i) return;
     if (b.active) html += row(b.name + (b.hasBomb && bomb.state === "carried" ? " 💣" : ""),
-      b.kills, b.assists || 0, b.deaths, b.money || 0, "teamBots", !b.alive);
+      b.kills, b.assists || 0, b.deaths, b.mvps || 0, b.money || 0, "teamBots", !b.alive);
   });
   html += "</table>";
   el.scoreBody.innerHTML = html;
@@ -2309,10 +2709,14 @@ function showScoreboard(on) {
   if (on) renderScoreboard();
   el.scoreOverlay.classList.toggle("hidden", !on);
 }
-function showBanner(title, sub, dur, color) {
+function showBanner(title, sub, dur, color, mvpText) {
   el.bannerTitle.textContent = title;
   el.bannerTitle.style.color = color || "#fff";
   el.bannerSub.textContent = sub || "";
+  if (el.bannerMvp) {
+    el.bannerMvp.textContent = mvpText || "";
+    el.bannerMvp.style.display = mvpText ? "block" : "none";
+  }
   el.banner.classList.add("on");
   bannerT = dur || 1.8;
 }
@@ -2845,7 +3249,8 @@ function placeBots(count) {
       b.yaw = Math.atan2(b.laneDef.enemyFace.x - hold.x,
                          b.laneDef.enemyFace.z - hold.z);
     }
-    b.path = []; b.pathIdx = 0; b.repath = rand(0.1, 0.7);
+    navReset(b); b.repath = rand(0.1, 0.7);
+    b.group.position.y = 0;
     b.seeing = false; b.react = 0; b.burstLeft = 0; b.nextShot = 0; b.blindT = 0;
     b.flash.material.opacity = 0;
     drawBar(b);
@@ -2869,7 +3274,8 @@ function placeMates() {
     m.dmgBy = {}; m.flashBy = null; m.flashAt = -99;
     m.defusing = false; m.hasBomb = false;
     m.group.rotation.set(0, 0, 0);
-    m.path = []; m.pathIdx = 0; m.repath = rand(0.1, 0.7);
+    navReset(m); m.repath = rand(0.1, 0.7);
+    m.group.position.y = 0;
     m.seeing = false; m.react = 0; m.burstLeft = 0; m.nextShot = 0; m.blindT = 0;
     /* split: a different lane each, shuffled every round, until
        the player radios a different order */
@@ -3059,6 +3465,7 @@ function giveRadioOrder(n) {
 
 function resetRound() {
   closeRadio();
+  resetMvpRound();
   /* back to your own body/account: if you died, your gear resets
      below and your money is whatever YOU earned; the bot you were
      in keeps its weapon, armor and money for this round */
@@ -3141,15 +3548,15 @@ function startMatch() {
   applySideColors();
   applySideUI();
   game.round = 1; game.scoreYou = 0; game.scoreBots = 0; game.lossStreak = 0;
-  game.kills = 0; game.deaths = 0; game.assists = 0;
+  game.kills = 0; game.deaths = 0; game.assists = 0; game.mvps = 0;
   game.headshots = 0; game.shots = 0; game.hits = 0;
   var un = ($("username") && $("username").value || "").replace(/[<>&"'`]/g, "").trim().slice(0, 16);
   game.username = un || "Player";
   clearTakeover();
-  remoteBot.kills = 0; remoteBot.deaths = 0; remoteBot.assists = 0;
+  remoteBot.kills = 0; remoteBot.deaths = 0; remoteBot.assists = 0; remoteBot.mvps = 0;
   remoteBot.money = 800; remoteBot.dmgBy = {}; remoteBot.flashBy = null;
   bots.concat(mates).forEach(function (b) {
-    b.kills = 0; b.deaths = 0; b.assists = 0; b.money = 800;
+    b.kills = 0; b.deaths = 0; b.assists = 0; b.mvps = 0; b.money = 800;
     b.dmgBy = {}; b.flashBy = null;
     b.armor = 0; b.inv = null; b.mags = null; b.diedLast = false; b.hasBomb = false;
   });
@@ -3202,9 +3609,11 @@ function endRound(winner, title, sub, winBonus) {
       : 1400 + (isCT() && bomb.wasPlanted ? 800 : 0);
     b.money = clamp((b.money || 0) + botEarned, 0, 16000);
   });
+  var mvp = computeRoundMvp(winner);
   showBanner(title, sub + "  ·  " + (isCT() ? "CT " : "T ") + game.scoreYou +
     " — " + game.scoreBots + (isCT() ? " T" : " CT") + "  ·  +" + moneyFmt(earned),
-    ROUND_END_TIME, winner === "you" ? "#57d977" : "#ff6a4d");
+    ROUND_END_TIME, winner === "you" ? "#57d977" : "#ff6a4d",
+    mvpBannerText(mvp));
   updateHUD();
   updateTakeoverUI();
 }
@@ -3230,6 +3639,11 @@ function endMatch() {
   el.stHead.textContent = game.headshots;
   el.stAcc.textContent = (game.shots ? Math.round(game.hits / game.shots * 100) : 0) + "%";
   el.stScore.textContent = game.scoreYou + "–" + game.scoreBots;
+  var mm = matchMvp();
+  if (el.stMvp) el.stMvp.textContent = mm ? mm.name : "—";
+  if (mm && mm.mvps > 0)
+    el.endSub.textContent += " ★ Match MVP: " + mm.name +
+      " (" + mm.mvps + (mm.mvps === 1 ? " MVP" : " MVP-uri") + ").";
   el.endOverlay.classList.remove("hidden");
 }
 function showMenu() {
@@ -3714,22 +4128,23 @@ function killBot(bot, headshot, killer) {
     var rAssist = awardAssist(findAssister(bot.dmgBy, rKillerId, bot));
     if (!killer && takeover.active) {
       var rHost = takeover.mate;
-      rHost.kills++; addMoney(curWeapon().kill);
+      rHost.kills++; creditMvpKill(rHost); addMoney(curWeapon().kill);
       killfeed('<span class="you">' + rHost.name + ' (tu)</span>' + rAssist +
         ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
         (headshot ? ' <span class="hs">HEADSHOT</span>' : "") + nsTag, nsOpts);
     } else if (!killer) {
-      game.kills++; if (headshot) game.headshots++;
+      game.kills++; creditMvpKill("player"); if (headshot) game.headshots++;
       addMoney(curWeapon().kill);
       killfeed('<span class="you">' + escHtml(game.username) + "</span>" + rAssist +
         ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
         (headshot ? ' <span class="hs">HEADSHOT</span>' : "") + nsTag, nsOpts);
     } else if (killer.team === "mate") {
-      killer.kills++; creditBot(killer, 300);
+      killer.kills++; creditMvpKill(killer); creditBot(killer, 300);
       killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
         rAssist + ' ▸ <span class="bot">' + bot.name + "</span>" +
         (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
     } else {
+      creditMvpKill(killer);
       killfeed('<span class="bot">' + escHtml(killer.name || "Bot") + "</span>" +
         rAssist + ' ▸ <span class="bot">' + bot.name + "</span>");
     }
@@ -3745,7 +4160,7 @@ function killBot(bot, headshot, killer) {
   if (!killer && takeover.active) {
     /* you pulled the trigger inside his body: his kill, his money */
     var host = takeover.mate, reward2 = curWeapon().kill;
-    host.kills++;
+    host.kills++; creditMvpKill(host);
     addMoney(reward2);
     killfeed('<span class="you">' + host.name + ' (tu)</span>' + assistHtml +
       ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
@@ -3753,18 +4168,19 @@ function killBot(bot, headshot, killer) {
       (reward2 ? ' <span style="color:#57d977">+' + moneyFmt(reward2) +
         " la " + host.name + "</span>" : "") + nsTag, nsOpts);
   } else if (byMate) {
-    killer.kills++;
+    killer.kills++; creditMvpKill(killer);
     creditBot(killer, 300);
     killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
       assistHtml + ' ▸ <span class="bot">' + bot.name + "</span>" +
       (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
   } else if (killer && killer.team === "enemy") {
+    creditMvpKill(killer);
     /* killed by the C4 blast / enemy side: no kill credit for you */
     killfeed('<span class="bot">' + escHtml(killer.name || "Bot") + "</span>" +
       assistHtml + ' ▸ <span class="bot">' + bot.name + "</span>",
       { syncFeed: !bot.isRemote && killer.name === "💣 C4" });
   } else {
-    game.kills++; if (headshot) game.headshots++;
+    game.kills++; creditMvpKill("player"); if (headshot) game.headshots++;
     var reward = curWeapon().kill;
     addMoney(reward);
     killfeed('<span class="you">' + escHtml(game.username) + "</span>" +
@@ -4032,7 +4448,7 @@ function damagePlayer(dmg, fromBot, opts) {
   if (player.hp > 0) return;
   player.hp = 0;
   setScope(0);
-  if (fromBot) { fromBot.kills++; creditBot(fromBot, 300); }
+  if (fromBot) { fromBot.kills++; creditMvpKill(fromBot); creditBot(fromBot, 300); }
   if (takeover.active) {
     /* the body you were in falls: HIS death, not a second one for
        you. Spectate the next teammate and press E again. */
@@ -4125,7 +4541,7 @@ function damageMate(mate, dmg, fromBot, opts) {
   if (mate.hp <= 0) {
     mate.hp = 0; mate.alive = false; mate.deathT = 0; mate.bar.visible = false;
     mate.deaths++; mate.diedLast = true;
-    if (fromBot) { fromBot.kills++; creditBot(fromBot, 300); }
+    if (fromBot) { fromBot.kills++; creditMvpKill(fromBot); creditBot(fromBot, 300); }
     killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
       (fromBot && !opts.bomb ? awardAssist(findAssister(mate.dmgBy, fromBot, mate)) : "") +
       ' ▸ <span class="you">' + mate.name + "</span>" +
@@ -4225,6 +4641,7 @@ function updateBot(bot, dt) {
   }
 
   var moveX = 0, moveZ = 0, speed = 0, faceYaw = bot.yaw;
+  var navMoved = false, navDist = 0;
   var planted = bomb.state === "planted";
   var bombDist = planted ? Math.hypot(bomb.x - p.x, bomb.z - p.z) : 999;
   /* closest living bot is the defuser; the rest guard the site */
@@ -4349,25 +4766,12 @@ function updateBot(bot, dt) {
         tz = dest.z + (fdx / fl) * bot.peekOff;
         faceX = face.x; faceZ = face.z;
       }
-      var targetDist = Math.hypot(tx - p.x, tz - p.z);
-      bot.repath -= dt;
-      if (bot.repath <= 0 || bot.pathIdx >= bot.path.length) {
-        bot.path = findPath(p.x, p.z, tx, tz);
-        bot.pathIdx = 0;
-        bot.repath = rand(0.75, 1.15);
-      }
-      var wp = bot.path[bot.pathIdx];
-      if (wp && targetDist > arriveDist) {
-        var wx = wp.x - p.x, wz = wp.z - p.z, wd = Math.hypot(wx, wz);
-        if (wd < 0.7) bot.pathIdx++;
-        else {
-          moveX = wx / wd; moveZ = wz / wd;
-          speed = game.cfg.speed * speedMul;
-          faceYaw = Math.atan2(moveX, moveZ);
-        }
-      } else if (targetDist <= arriveDist) {
-        faceYaw = Math.atan2(faceX - p.x, faceZ - p.z);
-      }
+      var nr = navMove(bot, tx, tz, arriveDist,
+        game.cfg.speed * speedMul, dt);
+      navMoved = true; navDist = nr.moved;
+      moveX = nr.moveX; moveZ = nr.moveZ; speed = nr.speed;
+      faceYaw = nr.arrived ? Math.atan2(faceX - p.x, faceZ - p.z)
+                           : nr.faceYaw;
     }
   }
   bot.blindMark.visible = bot.blindT > 0;
@@ -4378,35 +4782,19 @@ function updateBot(bot, dt) {
     faceYaw = bot.yaw + 1.4;
   }
   var mLen = Math.hypot(moveX, moveZ);
-  if (mLen > 0.01 && speed > 0) {
-    p.x += moveX / mLen * speed * dt;
-    p.z += moveZ / mLen * speed * dt;
-    collide(p, 0.45);
-    bot.walkPhase += dt * speed * 2.3;
-  }
-  /* separation from other bots + player */
-  mates.forEach(function (o) {
-    if (!o.active || !o.alive || isControlled(o)) return;
-    var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
-    var sd = Math.hypot(sx, sz);
-    if (sd > 0.001 && sd < 0.95) { p.x += sx / sd * (0.95 - sd) * 0.5; p.z += sz / sd * (0.95 - sd) * 0.5; }
-  });
-  bots.forEach(function (o) {
-    if (o === bot || !o.active || !o.alive) return;
-    var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
-    var sd = Math.hypot(sx, sz);
-    if (sd > 0.001 && sd < 0.95) { p.x += sx / sd * (0.95 - sd) * 0.5; p.z += sz / sd * (0.95 - sd) * 0.5; }
-  });
-  if (player.alive && dist > 0.001 && dist < 1.05) {
-    p.x -= dx / dist * (1.05 - dist); p.z -= dz / dist * (1.05 - dist);
-    collide(p, 0.45);
+  if (!navMoved) {
+    if (mLen > 0.01 && speed > 0 && !(bot.blindT > 0)) {
+      var dr = navDirectMove(bot, moveX, moveZ, speed, dt, foeX, foeZ);
+      navDist = dr.moved;
+    } else navIdle(bot, dt);
   }
   bot.yaw = angLerp(bot.yaw, faceYaw, 1 - Math.exp(-9 * dt));
   bot.group.rotation.y = bot.yaw;
-  var swing = mLen > 0.01 ? Math.sin(bot.walkPhase) * 0.62 : 0;
+  var swing = navDist > 0.001 ? Math.sin(bot.walkPhase) * 0.62 : 0;
   bot.legL.rotation.x = lerp(bot.legL.rotation.x, swing, 0.5);
   bot.legR.rotation.x = lerp(bot.legR.rotation.x, -swing, 0.5);
-  bot.group.position.y = mLen > 0.01 ? Math.abs(Math.sin(bot.walkPhase)) * 0.055 : 0;
+  bot.group.position.y = (navDist > 0.001
+    ? Math.abs(Math.sin(bot.walkPhase)) * 0.055 : 0) + (bot.jumpY || 0);
 }
 
 /* ---------- teammate AI (5v5): lanes, fights, plants if you die ---------- */
@@ -4478,6 +4866,7 @@ function updateMate(mate, dt) {
   mate.seeing = !!foe;
   if (foe) mate.react -= dt;
   var moveX = 0, moveZ = 0, speed = 0, faceYaw = mate.yaw;
+  var navMoved = false, navDist = 0, navTx = null, navTz = null;
   if (combatPhase()) {
     if (mate.defusing && bomb.state === "planted") {
       faceYaw = Math.atan2(bomb.x - p.x, bomb.z - p.z);
@@ -4580,59 +4969,32 @@ function updateMate(mate, dt) {
         }
       } else {
         mate.plantT = 0;
-        mate.repath -= dt;
-        if (mate.repath <= 0 || mate.pathIdx >= mate.path.length) {
-          mate.path = findPath(p.x, p.z, target.x, target.z);
-          mate.pathIdx = 0;
-          mate.repath = mate.order === "follow" ? 0.45 : rand(0.9, 1.4);
-        }
-        var wp = mate.path[mate.pathIdx];
-        if (wp && td > arrive) {
-          var wx = wp.x - p.x, wz = wp.z - p.z, wd = Math.hypot(wx, wz);
-          if (wd < 0.7) mate.pathIdx++;
-          else {
-            moveX = wx / wd; moveZ = wz / wd;
-            speed = objSpeed;
-            faceYaw = Math.atan2(moveX, moveZ);
-          }
-        } else if (td <= arrive && facePoint) {
-          /* arrived: hold the angle (site entrance / player facing) */
-          faceYaw = Math.atan2(facePoint.x - p.x, facePoint.z - p.z);
-        }
+        navTx = target.x; navTz = target.z;
+        var nr = navMove(mate, target.x, target.z, arrive, objSpeed, dt);
+        navMoved = true; navDist = nr.moved;
+        moveX = nr.moveX; moveZ = nr.moveZ; speed = nr.speed;
+        faceYaw = nr.arrived && facePoint
+          ? Math.atan2(facePoint.x - p.x, facePoint.z - p.z)
+          : nr.faceYaw;
       }
     }
   }
   var mLen = Math.hypot(moveX, moveZ);
-  if (mLen > 0.01 && speed > 0) {
-    p.x += moveX / mLen * speed * dt;
-    p.z += moveZ / mLen * speed * dt;
-    collide(p, 0.45);
-    mate.walkPhase += dt * speed * 2.3;
+  if (!navMoved) {
+    if (mLen > 0.01 && speed > 0) {
+      var dr = navDirectMove(mate, moveX, moveZ, speed, dt,
+        foe ? foe.group.position.x : navTx,
+        foe ? foe.group.position.z : navTz);
+      navDist = dr.moved;
+    } else navIdle(mate, dt);
   }
-  if (player.alive) {
-    var psx = p.x - player.pos.x, psz = p.z - player.pos.z;
-    var psd = Math.hypot(psx, psz);
-    if (psd > 0.001 && psd < 1.05) {
-      p.x += psx / psd * (1.05 - psd);
-      p.z += psz / psd * (1.05 - psd);
-      collide(p, 0.45);
-    }
-  }
-  mates.concat(bots).forEach(function (o) {
-    if (o === mate || !o.active || !o.alive || isControlled(o)) return;
-    var sx = p.x - o.group.position.x, sz = p.z - o.group.position.z;
-    var sd = Math.hypot(sx, sz);
-    if (sd > 0.001 && sd < 0.95) {
-      p.x += sx / sd * (0.95 - sd) * 0.5;
-      p.z += sz / sd * (0.95 - sd) * 0.5;
-    }
-  });
   mate.yaw = angLerp(mate.yaw, faceYaw, 1 - Math.exp(-9 * dt));
   mate.group.rotation.y = mate.yaw;
-  var swing = mLen > 0.01 ? Math.sin(mate.walkPhase) * 0.62 : 0;
+  var swing = navDist > 0.001 ? Math.sin(mate.walkPhase) * 0.62 : 0;
   mate.legL.rotation.x = lerp(mate.legL.rotation.x, swing, 0.5);
   mate.legR.rotation.x = lerp(mate.legR.rotation.x, -swing, 0.5);
-  mate.group.position.y = mLen > 0.01 ? Math.abs(Math.sin(mate.walkPhase)) * 0.055 : 0;
+  mate.group.position.y = (navDist > 0.001
+    ? Math.abs(Math.sin(mate.walkPhase)) * 0.055 : 0) + (mate.jumpY || 0);
 }
 
 /* ---------- player update ---------- */
@@ -5081,6 +5443,14 @@ window.CS3 = {
   showBanner:showBanner, showToast:showToast, killfeed:killfeed,
   showNoScopePop:showNoScopePop, bombBlastDamage:bombBlastDamage,
   spawnSmoke:spawnSmoke,
+  roundMvp:function(){return roundMvp;}, computeRoundMvp:computeRoundMvp,
+  matchMvp:matchMvp, mvpBannerText:mvpBannerText,
+  creditMvpKill:creditMvpKill, creditMvpPlant:creditMvpPlant,
+  creditMvpDefuse:creditMvpDefuse, resetMvpRound:resetMvpRound,
+  navMove:navMove, navDirectMove:navDirectMove, navReset:navReset,
+  findPath:findPath, laneDefs:laneDefs, routeToSite:routeToSite,
+  colliders:function(){return colliders;}, pointBlocked:pointBlocked,
+  updateBot:updateBot, updateMate:updateMate,
   updateHUD:updateHUD, isCT:isCT, applyRemoteRadio:applyRemoteRadio, siteAt:siteAt, SITES:function(){return SITES;},
   spawns:function(){return {T:T_SPAWN, CT:CT_SPAWN};},
   setMapDiffMode:function(map,diff,mode){

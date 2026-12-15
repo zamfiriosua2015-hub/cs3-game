@@ -214,6 +214,10 @@
     text-shadow:0 3px 0 rgba(0,0,0,.55), 0 0 26px rgba(0,0,0,.5); }
   #bannerSub { font-size:clamp(13px,2.6vw,18px); font-weight:700; letter-spacing:.24em; color:#ffd9ae;
     text-shadow:0 2px 4px #000; margin-top:2px; }
+  #bannerMvp { display:none; margin:10px auto 0; width:fit-content; max-width:92%;
+    font-size:clamp(16px,3.4vw,26px); font-weight:900; letter-spacing:.08em; color:#ffd34d;
+    background:rgba(20,16,4,.62); border:2px solid rgba(255,211,77,.75); border-radius:8px;
+    padding:6px 16px; text-shadow:0 2px 3px #000; box-shadow:0 0 24px rgba(255,211,77,.35); }
 
   /* ---------- touch controls ---------- */
   #joyBase {
@@ -409,7 +413,8 @@
     padding:0 6px; border-radius:3px; font-size:11.5px; white-space:nowrap; }
   .mission { font-size:14px; color:#d7dee6; margin:0 0 15px; font-weight:600; line-height:1.45; }
   .mission b { color:#ffd9ae; }
-  #endStats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:14px 0 16px; }
+  #endStats { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:14px 0 16px; }
+  #stMvp { font-size:17px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #endStats .st { background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.14); padding:10px 4px; }
   #endStats .v { font-size:26px; font-weight:900; font-variant-numeric:tabular-nums; }
   #endStats .l { font-size:9.5px; letter-spacing:.2em; color:#b9c4cf; font-weight:800; margin-top:2px; }

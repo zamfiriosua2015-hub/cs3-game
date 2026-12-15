@@ -185,7 +185,13 @@ username pe orice dispozitiv, nu se poate schimba.
   Bomba plantată explodează cu rază letală ~10m (damage până la 15m, ambele echipe);
   HP-ul se colorează verde/galben/roșu după ce ți-ar face explozia la distanța curentă.
   După ce runda e decisă mai joci 3 secunde (mișcare/tragi/omori), apoi reset + freeze.
+  În cele 3 secunde se arată **★ MVP**-ul rundei (killuri/damage/assist/plant/defuse/clutch,
+  din echipa câștigătoare; online îl calculează hostul și se vede la fel pe ambele ecrane,
+  inclusiv dacă e prietenul sau un bot). Coloana MVP e în scoreboard (Tab), iar la final
+  se arată Match MVP.
   Hărțile sunt mai mari, cu mai mult cover; smoke-ul e dens, opac, ~18s, sincronizat.
+  Boții nu se mai blochează în crate-uri/pereți: dacă nu avansează ~1s, fac sidestep + hop
+  și repath; dacă tot sunt blocați, ocolesc pe alt waypoint. Se și feresc unii de alții în uși.
 - **Telefon:** ține-l întins (landscape), joystick stânga, tragi cu degetul pe ecran
   pentru țintă, butoane FIRE/SCOPE/JUMP/RELOAD/E/INSPECT/BUY, atinge **radarul**
   pentru comenzile radio, sloturile se ating sus în colț. Mori în 5v5:
