@@ -169,7 +169,7 @@ username pe orice dispozitiv, nu se poate schimba.
 
 - **Laptop:** WASD mișcare, click pe joc = mouse blocat (pointer lock, întoarcere
   nelimitată, Esc deblochează), click stânga tragi (poți mișca ținta în timp ce tragi),
-  click dreapta scope AWP/SSG/AUG/SG, **B** magazin (doar în spawn, primele 20s),
+  click dreapta scope AWP/SSG/AUG/SG, **B** magazin (doar în spawn, primele 15s),
   **1-5** sloturi (1 armă, 2 pistol, 3 cuțit/Zeus, 4 grenadă, 5 bombă/defuse),
   **4** de mai multe ori = schimbi grenada, **3 de două ori** = Zeus (charge 15s),
   **E** ținut = plantează/defuse, **F** inspect, **Z apoi 1-6** radio
@@ -177,7 +177,11 @@ username pe orice dispozitiv, nu se poate schimba.
   **Space** ținut cu cuțitul = bunny hop, **Tab** scoreboard (K/A/D/$), **R** reload.
   Mori în 5v5: **E** = intri în coechipierul bot (iar **E** pentru următorul
   dacă mori și în el), **Q** = alt coechipier la spectate.
-  No-scope cu AWP/SSG: fără țintă, glonțul zboară în sus/random. Săritura = spread mare.
+  No-scope cu AWP/SSG: fără țintă, glonțul zboară în sus/random; kill-ul fără scope arată mare **NO SCOPE!** pe ambele ecrane. Săritura = spread mare.
+  Bomba plantată explodează cu rază letală ~10m (damage până la 15m, ambele echipe);
+  HP-ul se colorează verde/galben/roșu după ce ți-ar face explozia la distanța curentă.
+  După ce runda e decisă mai joci 3 secunde (mișcare/tragi/omori), apoi reset + freeze.
+  Hărțile sunt mai mari, cu mai mult cover; smoke-ul e dens, opac, ~18s, sincronizat.
 - **Telefon:** ține-l întins (landscape), joystick stânga, tragi cu degetul pe ecran
   pentru țintă, butoane FIRE/SCOPE/JUMP/RELOAD/E/INSPECT/BUY, atinge **radarul**
   pentru comenzile radio, sloturile se ating sus în colț. Mori în 5v5:

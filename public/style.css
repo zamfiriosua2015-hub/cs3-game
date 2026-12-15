@@ -160,15 +160,19 @@
   #killfeed div { background:rgba(8,12,16,.55); border-right:3px solid #5ea8e8; padding:4px 9px; margin-bottom:4px; animation:kf .18s ease-out; }
   #killfeed .you { color:#ff6b5e; } #killfeed .bot { color:#7db3e8; } #killfeed .hs { color:#ffd34d; }
   #killfeed .assist { color:#9fe8a8; font-weight:900; }
+  #killfeed .noscope { color:#ff3b30; font-weight:900; letter-spacing:.06em; }
+  #noscopePop { position:absolute; left:50%; top:38%; transform:translate(-50%,-50%) scale(.6) rotate(-4deg); font-size:clamp(38px,9vw,84px); font-weight:900; font-style:italic; letter-spacing:.03em; color:#ff3b30; text-shadow:0 3px 0 rgba(0,0,0,.6),0 0 34px rgba(255,59,48,.65); opacity:0; pointer-events:none; white-space:nowrap; }
+  #noscopePop.on { animation:nsPop 1.5s ease-out forwards; }
+  @keyframes nsPop { 0%{opacity:0;transform:translate(-50%,-50%) scale(.6) rotate(-4deg)} 14%{opacity:1;transform:translate(-50%,-50%) scale(1.12) rotate(-4deg)} 28%{transform:translate(-50%,-50%) scale(1) rotate(-4deg)} 75%{opacity:1} 100%{opacity:0;transform:translate(-50%,-58%) scale(1) rotate(-4deg)} }
   @keyframes kf { from { transform:translateX(24px); opacity:0; } to { transform:none; opacity:1; } }
 
   #vitals { position:absolute; left:14px; bottom:calc(118px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))); width:252px; padding:8px 11px; }
   #vitals .row { display:flex; align-items:baseline; gap:14px; font-variant-numeric:tabular-nums; }
-  #healthNum { font-size:34px; font-weight:800; line-height:1; }
+  #healthNum { font-size:34px; font-weight:800; line-height:1; transition:color .15s; }
   #armorWrap { font-size:15px; font-weight:700; color:#7db3e8; }
   #vitals .lbl { font-size:9px; letter-spacing:.22em; color:#b9c4cf; font-weight:700; }
   #healthBar { height:6px; background:rgba(255,255,255,.16); margin-top:6px; }
-  #healthFill { height:100%; width:100%; background:#57d977; transition:width .15s; }
+  #healthFill { height:100%; width:100%; background:#57d977; transition:width .15s, background .15s; }
   #healthFill.low { background:#e8452c; }
 
   #ammoBox { position:absolute; right:16px; bottom:calc(150px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))); padding:7px 13px; text-align:right; font-variant-numeric:tabular-nums; }
@@ -194,6 +198,8 @@
   #hitmarker.show { opacity:1; transition:none; }
   #hitmarker { transition:opacity .25s; }
 
+  #smokeOverlay { position:fixed; inset:0; pointer-events:none; opacity:0; z-index:40;
+    background:radial-gradient(ellipse at center, rgba(154,163,171,.97) 0%, rgba(120,128,136,.99) 70%); }
   #dmgVin { position:absolute; inset:0; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, transparent 42%, rgba(200,20,10,.55) 100%); }
   #lowHp { position:absolute; inset:0; pointer-events:none; opacity:0;

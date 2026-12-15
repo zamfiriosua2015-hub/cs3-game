@@ -46,7 +46,7 @@ else if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
 container.appendChild(renderer.domElement);
 
 var scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xd8c9a8, 55, 130);
+scene.fog = new THREE.Fog(0xd8c9a8, 75, 175);
 var camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 220);
 camera.rotation.order = "YXZ";
 scene.add(camera);
@@ -155,13 +155,20 @@ var MAT = {
    Same compass on both: Terrorist spawn south, sites A (west) and
    B (east) north, bots defend from the north. Rebuilt on map pick. */
 var mapGroup = null, curMats = null, mapMats = [];
-var colliders = [], shootables = [], HALF = 30;
+var colliders = [], shootables = [];
+/* Maps are 35% bigger than the original layout (81m across instead
+   of 60m): every map coordinate below is authored in the original
+   layout units and scaled by MAP_SCALE in the building primitives,
+   so Dust 2 / Mirage stay recognisable, just roomier. */
+var MAP_SCALE = 1.35, HALF = 30 * MAP_SCALE;
+function ms(v) { return v * MAP_SCALE; }
 var T_SPAWN = { x:0, z:25, yaw:0 };
 var CT_SPAWN = { x:3, z:-16.8, yaw:Math.PI - 0.18 };
 function playerSpawn() { return isCT() ? CT_SPAWN : T_SPAWN; }
 var MAP_NAMES = { dust2:"DUST 2", mirage:"MIRAGE" };
 
 function addBox(x, z, w, d, h, material, opts) {
+  x = ms(x); z = ms(z); w = ms(w); d = ms(d);
   opts = opts || {};
   var y0 = opts.y0 || 0;
   var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material || curMats.wall);
@@ -183,6 +190,7 @@ function crate(x, z, s, stack) {
   if (stack) addBox(x, z, s * 0.92, s * 0.92, s * 0.92, MAT.crate, { y0:s });
 }
 function barrel(x, z, m) {
+  x = ms(x); z = ms(z);
   var b = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 1.12, 12), m || MAT.barrel);
   b.position.set(x, 0.56, z); mapGroup.add(b); shootables.push(b);
   var rim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.07, 12), MAT.dark);
@@ -206,13 +214,13 @@ function textSign(text, color, x, y, z, ry, w) {
   });
   var m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 80 / 256),
     new THREE.MeshBasicMaterial({ map:tex }));
-  m.position.set(x, y, z); m.rotation.y = ry || 0; mapGroup.add(m);
+  m.position.set(ms(x), y, ms(z)); m.rotation.y = ry || 0; mapGroup.add(m);
   return m;
 }
 function siteSign(letter, color, x, y, z, ry) {
   var m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4),
     new THREE.MeshBasicMaterial({ map:signTex(letter, color) }));
-  m.position.set(x, y, z); m.rotation.y = ry || 0; mapGroup.add(m);
+  m.position.set(ms(x), y, ms(z)); m.rotation.y = ry || 0; mapGroup.add(m);
 }
 /* archway: two pillars + lintel over a lane entrance */
 function arch(x, z, gapW, signText, signColor) {
@@ -235,6 +243,7 @@ function platform(x, z, w, d, h) {
 function windowFrame(x, y, z, ry) {
   var m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.25),
     new THREE.MeshBasicMaterial({ color:0x141a20 }));
+  x = ms(x); z = ms(z);
   m.position.set(x, y, z); m.rotation.y = ry; mapGroup.add(m);
   var fx = Math.sin(ry), fz = Math.cos(ry);
   for (var i = -1; i <= 1; i++) {
@@ -245,6 +254,7 @@ function windowFrame(x, y, z, ry) {
   }
 }
 function dome(x, z, r, y, color) {
+  x = ms(x); z = ms(z); r = ms(r);
   var d = new THREE.Mesh(
     new THREE.SphereGeometry(r, 18, 10, 0, TAU, 0, Math.PI / 2),
     new THREE.MeshLambertMaterial({ color:color || 0xd8c096 }));
@@ -256,6 +266,7 @@ function dome(x, z, r, y, color) {
   drum.position.set(x, y - 0.2, z); mapGroup.add(drum);
 }
 function palm(x, z, lean) {
+  x = ms(x); z = ms(z);
   var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.24, 4.4, 7),
     mat(0x7a5c3a));
   trunk.position.set(x, 2.2, z); trunk.rotation.z = lean || 0.07; mapGroup.add(trunk);
@@ -272,10 +283,10 @@ function palm(x, z, lean) {
 function buildCommon(mapName) {
   var ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), curMats.ground);
   ground.rotation.x = -Math.PI / 2; mapGroup.add(ground); shootables.push(ground);
-  addBox(0, -HALF - 1, 64, 2, 5.2, curMats.wall);
-  addBox(0,  HALF + 1, 64, 2, 5.2, curMats.wall);
-  addBox(-HALF - 1, 0, 2, 64, 5.2, curMats.wall);
-  addBox( HALF + 1, 0, 2, 64, 5.2, curMats.wall);
+  addBox(0, -31, 64, 2, 5.2, curMats.wall);
+  addBox(0,  31, 64, 2, 5.2, curMats.wall);
+  addBox(-31, 0, 2, 64, 5.2, curMats.wall);
+  addBox( 31, 0, 2, 64, 5.2, curMats.wall);
   /* north CT buildings behind the sites (Dust 2 only — Mirage has
      its own backdrop, its sites sit in different corners) */
   if (mapName !== "mirage") {
@@ -290,16 +301,16 @@ function buildCommon(mapName) {
      A east / B west, Mirage has A west / B east) */
   SITES.forEach(function (st) {
     var color = st.name === "A" ? "#f0a35e" : "#7db3e8";
-    var ring = new THREE.Mesh(new THREE.RingGeometry(3.6, 4.05, 36),
+    var ring = new THREE.Mesh(new THREE.RingGeometry(ms(3.6), ms(4.05), 36),
       new THREE.MeshBasicMaterial({ color:color, transparent:true, opacity:0.75, depthWrite:false }));
     ring.rotation.x = -Math.PI / 2; ring.position.set(st.x, 0.03, st.z); ring.renderOrder = 2;
     mapGroup.add(ring);
-    siteSign(st.name, color, st.x, 3.1,
-      st.z < 0 ? st.z - 4.8 : st.z + 4.8, st.z < 0 ? 0 : Math.PI);
+    siteSign(st.name, color, st.x / MAP_SCALE, 3.1,
+      st.z / MAP_SCALE + (st.z < 0 ? -4.8 : 4.8), st.z < 0 ? 0 : Math.PI);
   });
   /* buy-zone rings at both spawns (T and CT) */
   [T_SPAWN, CT_SPAWN].forEach(function (sp) {
-    var buyRing = new THREE.Mesh(new THREE.RingGeometry(6.7, 7.1, 40),
+    var buyRing = new THREE.Mesh(new THREE.RingGeometry(ms(6.7), ms(7.1), 40),
       new THREE.MeshBasicMaterial({ color:0x57d977, transparent:true, opacity:0.55, depthWrite:false }));
     buyRing.rotation.x = -Math.PI / 2;
     buyRing.position.set(sp.x, 0.035, sp.z); buyRing.renderOrder = 2;
@@ -308,7 +319,7 @@ function buildCommon(mapName) {
   /* distant town silhouettes */
   var townMat = mat(0xb59a70), townMat2 = mat(0xa58a62);
   for (var i = 0; i < 26; i++) {
-    var a = (i / 26) * TAU + rand(-0.06, 0.06), r = rand(52, 78);
+    var a = (i / 26) * TAU + rand(-0.06, 0.06), r = rand(72, 108);
     var w = rand(8, 16), h = rand(6, 20);
     var b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), i % 2 ? townMat : townMat2);
     b.position.set(Math.sin(a) * r, h / 2, Math.cos(a) * r);
@@ -428,6 +439,17 @@ function buildDust2() {
 
   /* spawn cover */
   crate(-5, 20.5, 1.25); crate(5, 20.5, 1.25);
+  /* --- extra cover / hiding spots (bigger map, more angles) --- */
+  crate(20.7, 11, 1.3); crate(26.6, 3.5, 1.25, true); barrel(20.6, -9.5);
+  crate(26.7, -7.5, 1.2); addBox(23.5, 13.5, 3.2, 0.7, 1.1, MAT.sand);
+  crate(-26.6, 9, 1.25); crate(-20.4, 0.5, 1.3, true); barrel(-26.8, -3.5);
+  crate(-20.6, -8, 1.2); addBox(-23.5, -10.5, 3.2, 0.7, 1.1, MAT.sand);
+  crate(-4.8, 6, 1.25, true); crate(4.8, -3.5, 1.25); barrel(-4.9, 13);
+  barrel(4.9, 13, MAT.barrel2); addBox(0, 5.5, 3.6, 0.7, 1.1, MAT.sand);
+  crate(6, -17, 1.2); barrel(11.5, -18.5); crate(-7, -17.5, 1.25, true);
+  crate(22, -18.6, 1.3); crate(16.2, -13, 1.2); barrel(25, -15.5);
+  crate(-26, -12.8, 1.25); crate(-18, -17.8, 1.2); barrel(-22.5, -11.5);
+  crate(-8, 24, 1.2); crate(8, 24, 1.2); barrel(0, -20.5);
 }
 function buildMirage() {
   /* de_mirage like the callout reference (north up):
@@ -539,6 +561,17 @@ function buildMirage() {
   crate(15.5, 12.5, 1.3, true); barrel(10, 8.5);
   textSign("TETRIS", "#f0a35e", 6.5, 2.6, 15.5, -Math.PI / 2, 3.4);
   crate(6.8, 16.5, 1.25, true);
+  /* --- extra cover / hiding spots (bigger map, more angles) --- */
+  crate(14, -3.5, 1.25); crate(-1, -4.8, 1.2); barrel(18, 2);
+  addBox(8, -5.2, 3.4, 0.7, 1.1, MAT.sand); crate(24, 6, 1.25, true);
+  crate(10, -21, 1.3); crate(0, -20.5, 1.25); barrel(-8, -17.5);
+  addBox(18, -16.5, 3.2, 0.7, 1.1, MAT.sand);
+  crate(-25, -15, 1.25); crate(-15, -17.5, 1.2); barrel(-21, -22.5);
+  crate(-7.8, -10, 1.2); barrel(-3.2, -15.5); crate(1.5, -8, 1.15);
+  crate(-24, -5, 1.25); crate(-13, -3, 1.2, true); barrel(-19, -8.5);
+  crate(-7, 5, 1.2); barrel(-12, 10.5); crate(-15, 15, 1.25);
+  crate(-8.5, 24.5, 1.3); crate(0.5, 21, 1.2); barrel(-13, 21.5);
+  crate(11, 12.5, 1.2); barrel(16, 9); addBox(12.5, 14.5, 3.2, 0.7, 1.1, MAT.sand);
 }
 function buildMap(name) {
   if (mapGroup) {
@@ -551,10 +584,11 @@ function buildMap(name) {
   if (name === "mirage") {
     /* Mirage like the callout map: T spawn east, B site north-west
        (apartments/arches), A site south (palace/ramp), CT south-west */
-    SITES = [{ name:"A", x:-6, z:21 }, { name:"B", x:-20, z:-18 }];
-    BOT_SPAWNS = [[-22,20],[-12,13],[-20,-4],[-18,-15],[-4,8]];
-    T_SPAWN = { x:23, z:4, yaw:Math.PI / 2 };
-    CT_SPAWN = { x:-15, z:22, yaw:-1.35 };   /* Ticket/CT, facing A + Jungle */
+    SITES = [{ name:"A", x:ms(-6), z:ms(21) }, { name:"B", x:ms(-20), z:ms(-18) }];
+    BOT_SPAWNS = [[-22,20],[-12,13],[-20,-4],[-18,-15],[-4,8]]
+      .map(function (p) { return [ms(p[0]), ms(p[1])]; });
+    T_SPAWN = { x:ms(23), z:ms(4), yaw:Math.PI / 2 };
+    CT_SPAWN = { x:ms(-15), z:ms(22), yaw:-1.35 };   /* Ticket/CT, facing A + Jungle */
     curMats = {
       ground: new THREE.MeshLambertMaterial({ map:groundTex, color:0xe9d9c4 }),
       wall:   new THREE.MeshLambertMaterial({ map:wallTex, color:0xf4e7d2 }),
@@ -564,10 +598,11 @@ function buildMap(name) {
   } else {
     name = "dust2";
     /* Dust 2: A east (long/short), B west (tunnels), CT north */
-    SITES = [{ name:"A", x:20.5, z:-15 }, { name:"B", x:-20.5, z:-15 }];
-    BOT_SPAWNS = [[17,-18],[-17,-18],[0,-17],[10,-18],[-10,-16]];
-    T_SPAWN = { x:0, z:25, yaw:0 };
-    CT_SPAWN = { x:3, z:-16.8, yaw:Math.PI - 0.18 };  /* north, between sites, facing mid doors */
+    SITES = [{ name:"A", x:ms(20.5), z:ms(-15) }, { name:"B", x:ms(-20.5), z:ms(-15) }];
+    BOT_SPAWNS = [[17,-18],[-17,-18],[0,-17],[10,-18],[-10,-16]]
+      .map(function (p) { return [ms(p[0]), ms(p[1])]; });
+    T_SPAWN = { x:0, z:ms(25), yaw:0 };
+    CT_SPAWN = { x:ms(3), z:ms(-16.8), yaw:Math.PI - 0.18 };  /* north, between sites, facing mid doors */
     curMats = {
       ground: new THREE.MeshLambertMaterial({ map:groundTex }),
       wall:   new THREE.MeshLambertMaterial({ map:wallTex }),
@@ -645,9 +680,9 @@ function pathClear(x1, z1, x2, z2) {
 }
 
 /* ---------- A* on a 2m grid (bots navigate the lanes) ---------- */
-var GRID_N = 30;
-function cellCenter(i) { return -29 + i * 2; }
-function cellIndex(v) { return clamp(Math.round((v + 29) / 2), 0, GRID_N - 1); }
+var GRID_N = 41;
+function cellCenter(i) { return -40 + i * 2; }
+function cellIndex(v) { return clamp(Math.round((v + 40) / 2), 0, GRID_N - 1); }
 var gridBlocked;
 function buildGrid() {
   gridBlocked = [];
@@ -683,7 +718,7 @@ function findPath(sx, sz, tx, tz) {
   var seen = {}; seen[key(s[0], s[1])] = open[0];
   var dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
   var goal = null, guard = 0;
-  while (open.length && guard++ < 4000) {
+  while (open.length && guard++ < 9000) {
     var bi = 0;
     for (var i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
     var cur = open.splice(bi, 1)[0];
@@ -1119,11 +1154,16 @@ function drawBar(bot) {
 var game = {
   mode:"menu",            // menu | playing | paused | ended
   phase:"freeze",         // freeze | live | roundEnd
-  diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:20,
+  diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:15,
   matchType:"5v5", username:"Player", side:"T",
   round:1, scoreYou:0, scoreBots:0, timer:ROUND_TIME, phaseT:0, lossStreak:0,
   kills:0, deaths:0, assists:0, headshots:0, shots:0, hits:0, time:0
 };
+/* After the round is decided there are still 3 seconds of play
+   (move / shoot / kill, CS2-style) before the reset; the result
+   and score are already locked in endRound(). */
+var ROUND_END_TIME = 3;
+function combatPhase() { return game.phase === "live" || game.phase === "roundEnd"; }
 var player = {
   pos:new THREE.Vector3(0, 0, 24), vel:new THREE.Vector3(),
   yaw:0, pitch:0, eye:1.65, vy:0, grounded:true,
@@ -1273,7 +1313,7 @@ var NADE_ORDER = ["he", "flash", "smoke", "molotov", "incendiary", "decoy"];
 var NADE_SHORT = { he:"HE", flash:"Flash", smoke:"Smoke", molotov:"Molotov", incendiary:"Incendiary", decoy:"Decoy" };
 var NADE_CODE = { he:"HE", flash:"FL", smoke:"SM", molotov:"MOL", incendiary:"INC", decoy:"DEC" };
 var NADE_COLORS = { he:0x3f4a3a, flash:0xb9c4cf, smoke:0x6b7280, molotov:0xc75b28, incendiary:0x2e5f8a, decoy:0x8a6f4c };
-var NADE_TOTAL_MAX = 4, BUY_TIME = 20;
+var NADE_TOTAL_MAX = 4, BUY_TIME = 15;
 function nadeTotal() {
   return NADE_ORDER.reduce(function (a, k) { return a + inv.nades[k]; }, 0);
 }
@@ -1613,7 +1653,7 @@ function renderBuy() {
 }
 function inBuyZone() {
   var sp = playerSpawn();
-  return Math.hypot(player.pos.x - sp.x, player.pos.z - sp.z) <= 7.2;
+  return Math.hypot(player.pos.x - sp.x, player.pos.z - sp.z) <= ms(7.2);
 }
 function canBuyNow() {
   return game.mode === "playing" && player.alive && !takeover.active &&
@@ -1709,7 +1749,7 @@ function cycleGrenade() {
   updateHUD(); sfx.click();
 }
 function throwGrenade(fromSlot) {
-  if (game.mode !== "playing" || game.phase !== "live" || !player.alive || buyOpen) return false;
+  if (game.mode !== "playing" || !combatPhase() || !player.alive || buyOpen) return false;
   var type = inv.selNade;
   if (!inv.nades[type]) {
     var list = ownedNades();
@@ -1801,6 +1841,29 @@ function popFlash(pos, owner) {
       hasLOS(eyePos.x, eyePos.z, pos.x, pos.z))
     flashA = clamp(facing * (1.15 - dist / 30), 0.25, 1);
 }
+/* Dense opaque smoke: a cluster of solid puffs you cannot see
+   through (hasLOS blocks bot/mate vision through it, and standing
+   inside whites out your own view), ~18s, synced to the friend. */
+var SMOKE_TIME = 18, SMOKE_R = 3.6;
+function spawnSmoke(x, z, dur) {
+  var group = new THREE.Group();
+  var puffs = [[0,0,3.3],[1.9,0.6,2.5],[-1.9,0.5,2.5],[0.7,-1.8,2.4],
+               [-0.8,1.8,2.4],[1.4,1.6,2.0],[-1.5,-1.5,2.0],[0,0,2.2]];
+  puffs.forEach(function (pf, i) {
+    var m = new THREE.Mesh(new THREE.SphereGeometry(pf[2], 14, 10),
+      new THREE.MeshLambertMaterial({ color: i % 2 ? 0x8b939c : 0x9aa3ab,
+        transparent:true, opacity:0.98 }));
+    m.position.set(pf[0], i === 7 ? 3.1 : 1.55, pf[1]);
+    m.scale.y = 0.78;
+    group.add(m);
+  });
+  group.position.set(x, 0, z);
+  group.scale.set(0.35, 0.5, 0.35);   /* blooms open */
+  scene.add(group);
+  smokes.push({ x:x, z:z, r:SMOKE_R, until:game.time + (dur || SMOKE_TIME),
+                born:game.time, mesh:group });
+  noiseBurst(0.5, 1200, 0.15, "bandpass");
+}
 function updateGrenades(dt) {
   for (var i = grenades.length - 1; i >= 0; i--) {
     var g = grenades[i];
@@ -1828,12 +1891,8 @@ function updateGrenades(dt) {
       if (g.type === "he") explodeHE(pos, g.owner);
       else if (g.type === "flash") popFlash(pos, g.owner);
       else if (g.type === "smoke") {
-        var cloud = new THREE.Mesh(new THREE.SphereGeometry(3.1, 14, 10),
-          new THREE.MeshLambertMaterial({ color:0x9aa3ab, transparent:true, opacity:0.88 }));
-        cloud.position.set(pos.x, 1.7, pos.z); cloud.scale.y = 0.72;
-        scene.add(cloud);
-        smokes.push({ x:pos.x, z:pos.z, r:3.1, until:game.time + 14, mesh:cloud });
-        noiseBurst(0.5, 1200, 0.15, "bandpass");
+        spawnSmoke(pos.x, pos.z, SMOKE_TIME);
+        if (window.__mpOnSmoke) window.__mpOnSmoke(pos.x, pos.z);
       } else if (g.type === "decoy") {
         decoy = { x:pos.x, z:pos.z, until:game.time + 10, next:0 };
       } else if (g.type === "molotov" || g.type === "incendiary") {
@@ -1842,9 +1901,23 @@ function updateGrenades(dt) {
       scene.remove(g.mesh); grenades.splice(i, 1);
     }
   }
+  var smokeInside = 0;
   for (var s = smokes.length - 1; s >= 0; s--) {
-    if (game.time > smokes[s].until) { scene.remove(smokes[s].mesh); smokes.splice(s, 1); }
+    var sm = smokes[s], left = sm.until - game.time;
+    if (left <= 0) { scene.remove(sm.mesh); smokes.splice(s, 1); continue; }
+    var age = game.time - (sm.born || game.time);
+    var grow = clamp(age / 0.8, 0.35, 1);
+    sm.mesh.scale.set(grow, 0.5 + 0.5 * grow, grow);
+    var fade = left < 2 ? left / 2 : 1;
+    sm.mesh.children.forEach(function (m) { m.material.opacity = 0.98 * fade; });
+    var eyeX = takeover.spectate ? takeover.spectate.group.position.x : player.pos.x;
+    var eyeZ = takeover.spectate ? takeover.spectate.group.position.z : player.pos.z;
+    var sd = Math.hypot(eyeX - sm.x, eyeZ - sm.z);
+    if (sd < sm.r + 0.6)
+      smokeInside = Math.max(smokeInside, clamp(1 - sd / (sm.r + 0.6), 0, 1) * fade);
   }
+  var so = $("smokeOverlay");
+  if (so) so.style.opacity = game.mode === "playing" ? smokeInside.toFixed(2) : 0;
   for (var f = fires.length - 1; f >= 0; f--) {
     var fire = fires[f];
     if (game.time > fire.until) { fires.splice(f, 1); continue; }
@@ -1925,7 +1998,7 @@ var bombMesh = new THREE.Group();
 })();
 function siteAt(x, z) {
   for (var i = 0; i < SITES.length; i++)
-    if (Math.hypot(x - SITES[i].x, z - SITES[i].z) < 4.3) return SITES[i];
+    if (Math.hypot(x - SITES[i].x, z - SITES[i].z) < ms(4.3)) return SITES[i];
   return null;
 }
 function resetBomb() {
@@ -2043,7 +2116,18 @@ function plantBomb(site) {
   plantBombAt(site, player.pos.x, player.pos.z, "player");
   if (window.__mpOnPlant) window.__mpOnPlant(site);
 }
+/* C4 blast, CS2-style: lethal inside ~10m, heavy falloff 10-15m,
+   nothing beyond. Both teams take it. Host/solo applies the damage
+   authoritatively; the guest only plays the visual locally and gets
+   his own damage as a hit event, his bots via the host snapshot. */
+function bombBlastDamage(dist) {
+  if (dist <= 10) return 500;
+  if (dist >= 15) return 0;
+  return Math.round(95 * (15 - dist) / 5);
+}
+var bombKiller = { team:"enemy", name:"💣 C4", kills:0, money:0 };
 function explodeBomb() {
+  if (bomb.state !== "planted") return;
   bomb.state = "exploded";
   bomb.defusingBy = null; bomb.playerDefusing = false;
   var pos = new THREE.Vector3(bomb.x, 0.8, bomb.z);
@@ -2053,6 +2137,36 @@ function explodeBomb() {
   muzzleLight.position.copy(pos); muzzleLight.intensity = 8;
   flashA = Math.max(flashA, 0.55);
   bombMesh.visible = false;
+  var guest = window.__mpIsGuest && window.__mpIsGuest();
+  if (!guest) {
+    var blast = function (x, z) {
+      return bombBlastDamage(Math.hypot(x - bomb.x, z - bomb.z));
+    };
+    /* enemy bots + the friend (remoteBot): the friend's damage is
+       also queued to his client so he dies on his own screen too.
+       A bot the guest is driving (mpControlled) is represented by
+       remoteBot, so it is skipped here to avoid double damage. */
+    bots.concat(window.__mpActive && remoteBot.active ? [remoteBot] : [])
+      .forEach(function (b) {
+        if (!b.active || !b.alive || b.mpControlled) return;
+        var dmg = blast(b.group.position.x, b.group.position.z);
+        if (!dmg) return;
+        b.hp -= dmg; drawBar(b);
+        if (b.isRemote && window.__mpQueueHit)
+          window.__mpQueueHit(dmg, "💣 C4", { bomb:true });
+        if (b.hp <= 0 && (!b.isRemote || dmg >= 500)) killBot(b, false, bombKiller);
+        else if (b.isRemote && b.hp <= 0) b.hp = 1; /* armor may save him; died event decides */
+      });
+    mates.forEach(function (m) {
+      if (!m.active || !m.alive || isControlled(m)) return;
+      var dmg = blast(m.group.position.x, m.group.position.z);
+      if (dmg) damageMate(m, dmg, bombKiller, { bomb:true, syncFeed:!!window.__mpActive });
+    });
+    if (player.alive) {
+      var pdmg = blast(player.pos.x, player.pos.z);
+      if (pdmg) damagePlayer(pdmg, bombKiller, { bomb:true });
+    }
+  }
   /* explosion = Terrorists win the round, whichever side you picked */
   endRound(isCT() ? "bots" : "you", "BOMB EXPLODED",
     "SITE " + bomb.site + " DESTROYED", 3500);
@@ -2255,6 +2369,40 @@ function updateSlots() {
       inv.current === "bomb", !playerHasBomb());
   }
 }
+/* While the C4 is planted the HP number/bar predict the blast at
+   your current distance: GREEN = no damage, YELLOW = hurt but you
+   survive, RED = the explosion kills you. Uses the exact blast
+   falloff + your armor absorb, updated live as you move. */
+var bombHpKey = "";
+function updateBombHpColor(force) {
+  if (!el.healthNum || !el.healthFill) return;
+  var spec = takeover.spectate;
+  var hp = spec ? spec.hp : player.hp;
+  var armor = spec ? (spec.armor || 0) : player.armor;
+  var alive = spec ? spec.alive : player.alive;
+  var state = "";
+  if (bomb.state === "planted" && alive && game.mode === "playing") {
+    var bx = spec ? spec.group.position.x : player.pos.x;
+    var bz = spec ? spec.group.position.z : player.pos.z;
+    var dmg = bombBlastDamage(Math.hypot(bx - bomb.x, bz - bomb.z));
+    if (!dmg) state = "safe";
+    else {
+      var helmet = spec ? !!(spec.inv && spec.inv.helmet) : !!inv.helmet;
+      var absorbRate = armor > 0 ? (helmet ? 0.55 : 0.5) : 0;
+      var hpLoss = dmg - Math.min(armor, dmg * absorbRate);
+      state = hpLoss >= hp ? "die" : "hurt";
+    }
+  }
+  var key = state + "|" + Math.ceil(hp);
+  if (!force && key === bombHpKey) return;
+  bombHpKey = key;
+  var color = state === "safe" ? "#57d977"
+            : state === "hurt" ? "#ffd34d"
+            : state === "die" ? "#ff3b30" : "";
+  el.healthNum.style.color = color;
+  el.healthFill.style.background = color ||
+    (hp <= 30 ? "#e8452c" : "#57d977");
+}
 var lastBuyChipKey = "";
 function updateBuyChip() {
   var show = game.mode === "playing" && player.alive && !takeover.active &&
@@ -2286,6 +2434,7 @@ function updateHUD() {
   el.healthFill.style.width = clamp(dispHp, 0, 100) + "%";
   el.healthFill.className = dispHp <= 30 ? "low" : "";
   el.healthFill.id = "healthFill";
+  updateBombHpColor(true);
   el.ammoNum.textContent = inv.current === "zeus"
       ? (game.time < (inv.zeusReadyAt || 0)
           ? Math.ceil(inv.zeusReadyAt - game.time) + "s" : "1")
@@ -2373,13 +2522,24 @@ function renderAliveBar() {
   el.aliveBar.innerHTML = rowHtml(isCT() ? "CT" : "T", you) +
                           rowHtml(isCT() ? "T" : "CT", foe);
 }
-function killfeed(html) {
-  if (window.__mpOnKillfeed) window.__mpOnKillfeed(html);
+function killfeed(html, opts) {
+  if (window.__mpOnKillfeed) window.__mpOnKillfeed(html, opts);
   var d = document.createElement("div");
   d.innerHTML = html;
   el.killfeed.appendChild(d);
   while (el.killfeed.children.length > 4) el.killfeed.removeChild(el.killfeed.firstChild);
   setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 3600);
+}
+var noscopeTimer = null;
+function showNoScopePop() {
+  var pop = $("noscopePop");
+  if (!pop) return;
+  pop.classList.remove("on");
+  void pop.offsetWidth;              /* restart the pop animation */
+  pop.classList.add("on");
+  clearTimeout(noscopeTimer);
+  noscopeTimer = setTimeout(function () { pop.classList.remove("on"); }, 1550);
+  tone(880, 0.12, 0.22, "square"); tone(1320, 0.16, 0.22, "square", 0.09);
 }
 var hitmarkTimer = null;
 function showHitmarker(kill, dmg) {
@@ -2395,7 +2555,7 @@ function showHitmarker(kill, dmg) {
 /* ---------- bot takeover: spectate -> E -> play as the bot ---------- */
 var takeoverUiKey = "";
 function canTakeover() {
-  return game.mode === "playing" && game.phase === "live" &&
+  return game.mode === "playing" && combatPhase() &&
     !takeover.active && !player.alive && !buyOpen && !orientationHold &&
     !!takeover.spectate && takeover.spectate.active && takeover.spectate.alive;
 }
@@ -2475,7 +2635,7 @@ function updateTakeoverUI() {
 function enterBot(mate) {
   mate = mate || takeover.spectate;
   if (!mate || !mate.active || !mate.alive || takeover.active ||
-      game.mode !== "playing" || game.phase !== "live" || player.alive)
+      game.mode !== "playing" || !combatPhase() || player.alive)
     return false;
   ensureMateLoadout(mate);
   /* your own dead account is parked untouched until next round */
@@ -2577,7 +2737,7 @@ function shuffledIdx(n) {
   return a;
 }
 function laneDefs() {
-  if (game.map === "mirage") return [
+  var lanes = game.map === "mirage" ? [
     { id:"palace", name:"Palace/Ramp A", site:0,
       mateRoute:[{x:12,z:10},{x:7,z:14},{x:6.5,z:22}],
       enemyHold:{x:-2,z:19}, enemyFace:{x:9,z:20},
@@ -2598,8 +2758,7 @@ function laneDefs() {
       mateRoute:[{x:8,z:-2},{x:-2,z:-1},{x:-4,z:8}],
       enemyHold:{x:-2.5,z:-3}, enemyFace:{x:14,z:-2},
       enemyPush:{x:9,z:-2}, enemyPushFace:{x:23,z:4} }
-  ];
-  return [
+  ] : [
     { id:"long", name:"Long A", site:0,
       mateRoute:[{x:23.5,z:8},{x:23.5,z:-4}],
       enemyHold:{x:24,z:-6.5}, enemyFace:{x:24,z:12},
@@ -2621,13 +2780,21 @@ function laneDefs() {
       enemyHold:{x:-14.5,z:-16.5}, enemyFace:{x:-8,z:-15},
       enemyPush:{x:-6,z:-15}, enemyPushFace:{x:0,z:-8} }
   ];
+  /* authored in original layout units, scaled to the bigger map */
+  lanes.forEach(function (l) {
+    l.mateRoute.forEach(function (w) { w.x = ms(w.x); w.z = ms(w.z); });
+    ["enemyHold","enemyFace","enemyPush","enemyPushFace"].forEach(function (k) {
+      l[k].x = ms(l[k].x); l[k].z = ms(l[k].z);
+    });
+  });
+  return lanes;
 }
 var SITE_OFFS = [[-2.5,2],[2.5,2],[0,3.2],[-3.5,-0.5]];
 function routeToSite(mate, lane) {
   var site = SITES[lane.site], o = SITE_OFFS[mate.i % SITE_OFFS.length];
   var lat = [-0.8, 0.8, -0.4, 0.4][mate.i % 4];
   var route = lane.mateRoute.map(function (w) { return { x:w.x + lat, z:w.z }; });
-  route.push({ x:site.x + o[0], z:site.z + o[1] });
+  route.push({ x:site.x + ms(o[0]), z:site.z + ms(o[1]) });
   mate.faceX = lane.enemyHold.x; mate.faceZ = lane.enemyHold.z;
   return route;
 }
@@ -2935,6 +3102,7 @@ function resetRound() {
   smokes.forEach(function (s) { scene.remove(s.mesh); }); smokes = [];
   fires = []; decoy = null; flashA = 0;
   if (el.flashOverlay) el.flashOverlay.style.opacity = 0;
+  var so2 = $("smokeOverlay"); if (so2) so2.style.opacity = 0;
   placeBots(enemyCount()); placeMates();
   /* MP: the friend must respawn every round too — without this the host
      kept him dead/lying/hittable=false from the previous round. */
@@ -2958,7 +3126,7 @@ function resetRound() {
   showBanner((MAP_NAMES[game.map] || "DUST 2") + " · ROUND " + game.round,
     game.round === 1
       ? (coarse ? "SLOTURI 1–5 SUS ÎN COLȚ · $ CUMPĂRĂ DIN SPAWN"
-                : "1–5 ARME · B CUMPĂRĂ DIN SPAWN (20s) · CLICK = SHOOT")
+                : "1–5 ARME · B CUMPĂRĂ DIN SPAWN (15s) · CLICK = SHOOT")
       : (game.scoreYou === WIN_ROUNDS - 1 || game.scoreBots === WIN_ROUNDS - 1
           ? "MATCH POINT · " : "") +
         (isCT() ? "DEFEND A/B · DEFUSE CU E · " : "PLANT AT A/B OR ELIMINATE · ") +
@@ -2998,17 +3166,18 @@ function startMatch() {
   resetRound();
 }
 function endRound(winner, title, sub, winBonus) {
+  /* a bomb explosion decides the round itself: deaths it causes in
+     the same instant must not end the round first with another title */
+  if (bomb.state === "exploded" && title !== "BOMB EXPLODED") return;
   if (window.__mpIsGuest && window.__mpIsGuest()) {
-    if (game.phase !== "roundEnd") { game.phase = "roundEnd"; game.phaseT = 2.7;
-      showBanner(title, sub, 2.7, winner === "you" ? "#57d977" : "#ff6a4d");
+    if (game.phase !== "roundEnd") { game.phase = "roundEnd"; game.phaseT = ROUND_END_TIME;
+      showBanner(title, sub, ROUND_END_TIME, winner === "you" ? "#57d977" : "#ff6a4d");
       updateTakeoverUI(); }
     return;
   }
-  if (game.phase === "roundEnd") return;
+  if (game.phase === "roundEnd") return;   /* result locked: 3s of play left */
   closeRadio();
-  game.phase = "roundEnd"; game.phaseT = 2.7;
-  weapon.firing = false;
-  setScope(0);
+  game.phase = "roundEnd"; game.phaseT = ROUND_END_TIME;
   var earned;
   if (winner === "you") {
     game.scoreYou++; game.lossStreak = 0; earned = winBonus || 3250; sfx.win();
@@ -3034,7 +3203,7 @@ function endRound(winner, title, sub, winBonus) {
   });
   showBanner(title, sub + "  ·  " + (isCT() ? "CT " : "T ") + game.scoreYou +
     " — " + game.scoreBots + (isCT() ? " T" : " CT") + "  ·  +" + moneyFmt(earned),
-    2.7, winner === "you" ? "#57d977" : "#ff6a4d");
+    ROUND_END_TIME, winner === "you" ? "#57d977" : "#ff6a4d");
   updateHUD();
   updateTakeoverUI();
 }
@@ -3515,7 +3684,7 @@ function inspectWeapon() {
   sfx.click();
 }
 function jump() {
-  if (game.mode !== "playing" || game.phase !== "live" || !player.alive) return;
+  if (game.mode !== "playing" || !combatPhase() || !player.alive) return;
   if (player.grounded) { player.vy = 4.7; player.grounded = false; sfx.jump(); }
 }
 function startReload() {
@@ -3528,8 +3697,13 @@ function startReload() {
   sfx.reload();
   updateHUD();
 }
+var pendingNoScope = false;   /* set only while an AWP/SSG shot resolves */
 function killBot(bot, headshot, killer) {
   if (!bot.alive) return;
+  var nsKill = !killer && pendingNoScope;
+  var nsTag = nsKill ? ' <span class="noscope">NO SCOPE!</span>' : "";
+  var nsOpts = nsKill ? { noscope:true, syncFeed:!bot.isRemote } : null;
+  if (nsKill) showNoScopePop();
   if (bot.isRemote) {
     bot.alive = false; bot.deathT = 0; bot.bar.visible = false; bot.deaths++;
     bot.diedLast = true;
@@ -3540,13 +3714,13 @@ function killBot(bot, headshot, killer) {
       rHost.kills++; addMoney(curWeapon().kill);
       killfeed('<span class="you">' + rHost.name + ' (tu)</span>' + rAssist +
         ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
-        (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+        (headshot ? ' <span class="hs">HEADSHOT</span>' : "") + nsTag, nsOpts);
     } else if (!killer) {
       game.kills++; if (headshot) game.headshots++;
       addMoney(curWeapon().kill);
       killfeed('<span class="you">' + escHtml(game.username) + "</span>" + rAssist +
         ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
-        (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+        (headshot ? ' <span class="hs">HEADSHOT</span>' : "") + nsTag, nsOpts);
     } else if (killer.team === "mate") {
       killer.kills++; creditBot(killer, 300);
       killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
@@ -3574,13 +3748,18 @@ function killBot(bot, headshot, killer) {
       ' [' + curWeapon().name + '] ▸ <span class="bot">' + bot.name + "</span>" +
       (headshot ? ' <span class="hs">HEADSHOT</span>' : "") +
       (reward2 ? ' <span style="color:#57d977">+' + moneyFmt(reward2) +
-        " la " + host.name + "</span>" : ""));
+        " la " + host.name + "</span>" : "") + nsTag, nsOpts);
   } else if (byMate) {
     killer.kills++;
     creditBot(killer, 300);
     killfeed('<span class="you">' + escHtml(identityName(killer)) + "</span>" +
       assistHtml + ' ▸ <span class="bot">' + bot.name + "</span>" +
       (headshot ? ' <span class="hs">HEADSHOT</span>' : ""));
+  } else if (killer && killer.team === "enemy") {
+    /* killed by the C4 blast / enemy side: no kill credit for you */
+    killfeed('<span class="bot">' + escHtml(killer.name || "Bot") + "</span>" +
+      assistHtml + ' ▸ <span class="bot">' + bot.name + "</span>",
+      { syncFeed: !bot.isRemote && killer.name === "💣 C4" });
   } else {
     game.kills++; if (headshot) game.headshots++;
     var reward = curWeapon().kill;
@@ -3589,7 +3768,7 @@ function killBot(bot, headshot, killer) {
       assistHtml + ' [' + curWeapon().name + '] ▸ <span class="bot">' +
       bot.name + "</span>" +
       (headshot ? ' <span class="hs">HEADSHOT</span>' : "") +
-      (reward ? ' <span style="color:#57d977">+' + moneyFmt(reward) + "</span>" : ""));
+      (reward ? ' <span style="color:#57d977">+' + moneyFmt(reward) + "</span>" : "") + nsTag, nsOpts);
   }
   sfx.kill();
   burst(tmpV.set(bot.group.position.x, 1.3, bot.group.position.z), 22, 2.6, 1);
@@ -3614,7 +3793,7 @@ function killBot(bot, headshot, killer) {
     }
   }
   updateHUD();
-  if (left === 0 && game.phase === "live") {
+  if (left === 0 && game.phase === "live" && bomb.state !== "exploded") {
     if (isCT() && bomb.state === "planted") {
       /* all terrorists dead, but the bomb still has to be defused */
       showBanner("TERRORIȘTII ELIMINAȚI", "DEFUSEAZĂ BOMBA LA " + bomb.site +
@@ -3627,7 +3806,7 @@ function killBot(bot, headshot, killer) {
     showBanner(left + (left === 1 ? " BOT LEFT" : " BOTS LEFT"), "", 1.1, "#ffd9ae");
 }
 function tryShootNow(heavy) {
-  if (game.mode !== "playing" || game.phase !== "live" || !player.alive || buyOpen ||
+  if (game.mode !== "playing" || !combatPhase() || !player.alive || buyOpen ||
       orientationHold || bomb.planting || bomb.playerDefusing) return;
   inspectT = 0; /* firing cancels inspect */
   if (inv.current === "grenade") {
@@ -3663,9 +3842,10 @@ function rayHitBot(range) {
   return null;
 }
 function shootPlayer(heavy) {
-  if (game.phase !== "live" || !player.alive || weapon.reloading > 0 || buyOpen) return;
+  if (!combatPhase() || !player.alive || weapon.reloading > 0 || buyOpen) return;
   if (!WEAPONS[inv.current]) return;
   var w = curWeapon();
+  pendingNoScope = false;
   game.shots++;
   weapon.recoil = Math.max(weapon.recoil, w.recoil);
 
@@ -3745,6 +3925,9 @@ function shootPlayer(heavy) {
   player.yaw += rand(-0.0016, 0.0016) * w.recoil;
 
   var noScope = !!w.scope && scopeLevel === 0;
+  /* NO SCOPE callout is for the bolt snipers only, unscoped */
+  pendingNoScope = (inv.current === "awp" || inv.current === "ssg08") &&
+    scopeLevel === 0;
   var spread;
   if (scopeLevel > 0) spread = w.cls === "sniper" ? 0.0006 : 0.0022;
   else if (noScope) spread = 0.105;               /* no-scope: wild */
@@ -3792,7 +3975,7 @@ function shootPlayer(heavy) {
       hitBot.hp -= dmg; shotDmg += dmg;
       drawBar(hitBot);
       if (window.__mpOnHit) {
-        if (!mpAgg) mpAgg = { bot: hitBot, dmg: 0, head: false };
+        if (!mpAgg) mpAgg = { bot: hitBot, dmg: 0, head: false, noscope: pendingNoScope };
         mpAgg.dmg += dmg; mpAgg.head = mpAgg.head || hitPart === "head";
       }
       burst(end, hitPart === "head" ? 16 : 10, 2.0, 0.8);
@@ -3808,13 +3991,15 @@ function shootPlayer(heavy) {
     }
   }
   if (mpAgg && window.__mpOnHit)
-    window.__mpOnHit(mpAgg.bot, mpAgg.dmg, mpAgg.head, inv.current);
+    window.__mpOnHit(mpAgg.bot, mpAgg.dmg, mpAgg.head, inv.current, mpAgg.noscope);
+  pendingNoScope = false;
   if (anyHit) game.hits++;
   updateHUD();
 }
 var lastHurtSfx = 0;
-function damagePlayer(dmg, fromBot) {
-  if (!player.alive || game.phase !== "live") return;
+function damagePlayer(dmg, fromBot, opts) {
+  opts = opts || {};
+  if (!player.alive || !combatPhase()) return;
   var absorbRate = player.armor > 0 ? (inv.helmet ? 0.55 : 0.5) : 0;
   var absorbed = Math.min(player.armor, dmg * absorbRate);
   player.armor -= absorbed;
@@ -3854,11 +4039,13 @@ function damagePlayer(dmg, fromBot) {
     host.yaw = player.yaw + Math.PI;
     host.group.rotation.set(0, host.yaw, 0);
     killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
-      (fromBot ? awardAssist(findAssister(host.dmgBy, fromBot, host)) : "") +
-      ' ▸ <span class="you">' + host.name + ' (tu)</span>');
+      (fromBot && !opts.bomb ? awardAssist(findAssister(host.dmgBy, fromBot, host)) : "") +
+      ' ▸ <span class="you">' + host.name + ' (tu)</span>' +
+      (opts.noscope ? ' <span class="noscope">NO SCOPE!</span>' : ""));
+    if (opts.noscope) showNoScopePop();
     burst(tmpV.set(player.pos.x, 1.3, player.pos.z), 18, 2.4, 1);
     var wasCarrier = bomb.carrier === host;
-    if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, true);
+    if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, true, opts);
     restoreOwnInventory();
     player.alive = false; player.hp = 0; player.armor = 0;
     player.vel.set(0, 0, 0); weapon.firing = false;
@@ -3888,10 +4075,12 @@ function damagePlayer(dmg, fromBot) {
      spectate a teammate and can take him over with E */
   player.alive = false; game.deaths++;
   inv.diedLast = true;
-  if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, false);
+  if (window.__mpOnPlayerDied) window.__mpOnPlayerDied(fromBot, false, opts);
   killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
-    (fromBot ? awardAssist(findAssister(playerDmgBy, fromBot, null)) : "") +
-    ' ▸ <span class="you">' + escHtml(game.username) + "</span>");
+    (fromBot && !opts.bomb ? awardAssist(findAssister(playerDmgBy, fromBot, null)) : "") +
+    ' ▸ <span class="you">' + escHtml(game.username) + "</span>" +
+    (opts.noscope ? ' <span class="noscope">NO SCOPE!</span>' : ""));
+  if (opts.noscope) showNoScopePop();
   if (bomb.carrier === "player") passBombToMate();
   var spec = matesAlive() > 0 ? pickSpectate() : null;
   setSpectate(spec);
@@ -3917,9 +4106,10 @@ function damagePlayer(dmg, fromBot) {
   }
   updateHUD();
 }
-function damageMate(mate, dmg, fromBot) {
-  if (isControlled(mate)) { damagePlayer(dmg, fromBot); return; }
-  if (!mate.alive || game.phase !== "live") return;
+function damageMate(mate, dmg, fromBot, opts) {
+  opts = opts || {};
+  if (isControlled(mate)) { damagePlayer(dmg, fromBot, opts); return; }
+  if (!mate.alive || !combatPhase()) return;
   var absorbRate = mate.armor > 0 ? 0.5 : 0;
   var absorbed = Math.min(mate.armor || 0, dmg * absorbRate);
   mate.armor = Math.max(0, (mate.armor || 0) - absorbed);
@@ -3933,8 +4123,11 @@ function damageMate(mate, dmg, fromBot) {
     mate.deaths++; mate.diedLast = true;
     if (fromBot) { fromBot.kills++; creditBot(fromBot, 300); }
     killfeed('<span class="bot">' + (fromBot ? fromBot.name : "Bot") + "</span>" +
-      (fromBot ? awardAssist(findAssister(mate.dmgBy, fromBot, mate)) : "") +
-      ' ▸ <span class="you">' + mate.name + "</span>");
+      (fromBot && !opts.bomb ? awardAssist(findAssister(mate.dmgBy, fromBot, mate)) : "") +
+      ' ▸ <span class="you">' + mate.name + "</span>" +
+      (opts.noscope ? ' <span class="noscope">NO SCOPE!</span>' : ""),
+      { syncFeed: !!opts.syncFeed });
+    if (opts.noscope) showNoScopePop();
     burst(tmpV.set(mate.group.position.x, 1.3, mate.group.position.z), 18, 2.4, 1);
     if (bomb.carrier === mate) passBombToMate();
     if (takeover.spectate === mate) {
@@ -3945,7 +4138,7 @@ function damageMate(mate, dmg, fromBot) {
           "APASĂ E = INTRI ÎN " + next.name.toUpperCase(), 2.2, "#ff6a4d");
     }
     refreshMateVisibility();
-    if (!player.alive && matesAlive() === 0 && game.phase === "live") {
+    if (!player.alive && matesAlive() === 0 && game.phase === "live" && bomb.state !== "exploded") {
       if (bomb.state === "planted" && isCT()) explodeBomb();
       else if (bomb.state !== "planted")
         endRound("bots", "ECHIPA A CĂZUT", isCT() ? "TERRORIȘTII AU LUAT SITE-UL"
@@ -4018,7 +4211,7 @@ function updateBot(bot, dt) {
       foeX = remoteBot.group.position.x; foeZ = remoteBot.group.position.z; }
   }
   var dx = foeX - p.x, dz = foeZ - p.z;
-  var canSee = (player.alive || foe) && dist < 46 && !(bot.blindT > 0) &&
+  var canSee = (player.alive || foe) && dist < 62 && !(bot.blindT > 0) &&
     hasLOS(p.x, p.z, foeX, foeZ);
   if (canSee && !bot.seeing) bot.react = game.cfg.react * rand(0.8, 1.25);
   bot.seeing = canSee;
@@ -4040,12 +4233,12 @@ function updateBot(bot, dt) {
         isDefuser = false;
     });
   }
-  if (game.phase === "live") bot.aiT += dt;
-  if (game.phase === "live" && (player.alive || matesAlive() > 0 || planted ||
+  if (combatPhase()) bot.aiT += dt;
+  if (combatPhase() && (player.alive || matesAlive() > 0 || planted ||
       (window.__mpActive && remoteBot.alive))) {
     if (bot.defusing) {
       faceYaw = Math.atan2(bomb.x - p.x, bomb.z - p.z);
-    } else if (canSee && dist < 42 && !(isDefuser && bombDist < 2.2)) {
+    } else if (canSee && dist < 57 && !(isDefuser && bombDist < 2.2)) {
       bot.plantT = 0;
       faceYaw = Math.atan2(dx, dz);
       bot.strafeT -= dt;
@@ -4081,7 +4274,7 @@ function updateBot(bot, dt) {
       } else if (decoy) {
         tx = decoy.x; tz = decoy.z; faceX = decoy.x; faceZ = decoy.z;
         arriveDist = 2.2;
-      } else if (isCT() && (game.time - bot.lastSeenT >= 7 ||
+      } else if (isCT() && game.phase === "live" && (game.time - bot.lastSeenT >= 7 ||
                  (bot.hasBomb && siteAt(p.x, p.z)))) {
         /* TERRORIST ATTACK: follow your lane to the site; the C4
            carrier plants, the others take guard angles on site */
@@ -4266,7 +4459,7 @@ function updateMate(mate, dt) {
   bots.forEach(function (b) {
     if (!b.active || !b.alive) return;
     var d = Math.hypot(b.group.position.x - p.x, b.group.position.z - p.z);
-    if (d < dist && d < 46 && hasLOS(p.x, p.z, b.group.position.x, b.group.position.z)) {
+    if (d < dist && d < 62 && hasLOS(p.x, p.z, b.group.position.x, b.group.position.z)) {
       dist = d; foe = b;
     }
   });
@@ -4281,10 +4474,10 @@ function updateMate(mate, dt) {
   mate.seeing = !!foe;
   if (foe) mate.react -= dt;
   var moveX = 0, moveZ = 0, speed = 0, faceYaw = mate.yaw;
-  if (game.phase === "live") {
+  if (combatPhase()) {
     if (mate.defusing && bomb.state === "planted") {
       faceYaw = Math.atan2(bomb.x - p.x, bomb.z - p.z);
-    } else if (foe && dist < 42) {
+    } else if (foe && dist < 57) {
       var dx = foe.group.position.x - p.x, dz = foe.group.position.z - p.z;
       faceYaw = Math.atan2(dx, dz);
       mate.strafeT -= dt;
@@ -4372,7 +4565,7 @@ function updateMate(mate, dt) {
         }
       }
       var td = Math.hypot(target.x - p.x, target.z - p.z);
-      if (carrier && td < 2.4) {
+      if (carrier && td < 2.4 && game.phase === "live") {
         faceYaw = Math.atan2(target.x - p.x, target.z - p.z);
         mate.plantT += dt;
         if (mate.plantT > 0.4 && mate.plantT < 0.5)
@@ -4462,7 +4655,7 @@ function updatePlayer(dt) {
   var crouching = player.crouch || crouchKey;
   var sprint = (keys["shift"] || (Math.hypot(joy.x, joy.y) > 0.93 && iz > 0.4)) && !crouching;
   var bhop = inv.current === "knife" && keys[" "] && player.alive &&
-    game.phase === "live" && !crouching;
+    combatPhase() && !crouching;
   if (bhop && player.grounded) {
     /* hop again the instant you land: speed builds toward the cap */
     player.vy = 4.7; player.grounded = false;
@@ -4470,7 +4663,7 @@ function updatePlayer(dt) {
     sfx.jump();
   }
   if (!bhop && player.grounded) player.bhopBoost = 0;
-  var speed = !player.alive || game.phase !== "live" || bomb.planting ||
+  var speed = !player.alive || !combatPhase() || bomb.planting ||
     bomb.playerDefusing ? 0
     : ((crouching ? 2.7 : sprint ? 7.5 : 5.6) +
        (inv.current === "knife" ? (player.bhopBoost || 0) : 0)) *
@@ -4578,7 +4771,7 @@ function updatePlayer(dt) {
   el.crosshair.style.setProperty("--gap",
     (6 + player.speedMag * 1.5 + weapon.recoil * 7 + (player.grounded ? 0 : 9)) + "px");
 
-  weapon.firing = (mouseFire || btnFire) && game.phase === "live" && player.alive && !buyOpen;
+  weapon.firing = (mouseFire || btnFire) && combatPhase() && player.alive && !buyOpen;
   if (weapon.firing && curWeapon().auto && game.time >= weapon.nextShot) {
     shootPlayer(false);
     var interval = 60 / curWeapon().rpm;
@@ -4596,15 +4789,15 @@ function drawRadar() {
   if (!el.radar || game.mode === "menu") return;
   var g = el.radar.getContext("2d");
   if (!g) return;
-  var W = el.radar.width, sc = W / 64;
-  var X = function (x) { return (x + 32) * sc; };
-  var Y = function (z) { return (z + 32) * sc; };
+  var W = el.radar.width, sc = W / 86;
+  var X = function (x) { return (x + 43) * sc; };
+  var Y = function (z) { return (z + 43) * sc; };
   g.clearRect(0, 0, W, W);
   g.fillStyle = "rgba(16,20,24,.72)"; g.fillRect(0, 0, W, W);
   /* buy zone */
   g.strokeStyle = "rgba(87,217,119,.8)"; g.lineWidth = 2;
   var rsp = playerSpawn();
-  g.beginPath(); g.arc(X(rsp.x), Y(rsp.z), 7.2 * sc, 0, TAU); g.stroke();
+  g.beginPath(); g.arc(X(rsp.x), Y(rsp.z), ms(7.2) * sc, 0, TAU); g.stroke();
   /* walls / buildings */
   g.fillStyle = "rgba(216,192,150,.85)";
   colliders.forEach(function (c) {
@@ -4615,7 +4808,7 @@ function drawRadar() {
   /* sites */
   SITES.forEach(function (st) {
     g.strokeStyle = st.name === "A" ? "#f0a35e" : "#7db3e8"; g.lineWidth = 3;
-    g.beginPath(); g.arc(X(st.x), Y(st.z), 4.1 * sc, 0, TAU); g.stroke();
+    g.beginPath(); g.arc(X(st.x), Y(st.z), ms(4.1) * sc, 0, TAU); g.stroke();
     g.fillStyle = g.strokeStyle;
     g.font = "900 " + Math.round(W * 0.085) + "px Arial";
     g.textAlign = "center"; g.textBaseline = "middle";
@@ -4709,8 +4902,8 @@ function frameTick() {
 
   if (game.mode === "menu") {
     menuAngle += dt * 0.07;
-    camera.position.set(Math.sin(menuAngle) * 33, 15 + Math.sin(menuAngle * 0.7) * 2.5,
-      Math.cos(menuAngle) * 33);
+    camera.position.set(Math.sin(menuAngle) * 45, 20 + Math.sin(menuAngle * 0.7) * 3,
+      Math.cos(menuAngle) * 45);
     camera.lookAt(0, 1.2, -4);
     bots.concat(mates).forEach(function (b) {
       if (b.active) {
@@ -4759,7 +4952,8 @@ function frameTick() {
       if (fz) el.freezeChip.textContent = "⏳ FREEZE · CUMPĂRĂ (B) · " +
         Math.ceil(game.phaseT);
     }
-    var sec = Math.ceil(game.phase === "freeze" ? game.phaseT
+    var sec = Math.ceil(game.phase === "freeze" || game.phase === "roundEnd"
+      ? game.phaseT
       : bomb.state === "planted" ? bomb.timer : game.timer);
     if (sec !== lastTimerSec) {
       lastTimerSec = sec;
@@ -4793,6 +4987,7 @@ function frameTick() {
       if (window.__mpHostTick) window.__mpHostTick(dt);
     }
     renderAliveBar();
+    updateBombHpColor();
     updateTakeoverUI();
     updateGrenades(dt);
     updateEffects(dt);
@@ -4876,6 +5071,8 @@ window.CS3 = {
   damagePlayer:damagePlayer, damageMate:damageMate, killBot:killBot,
   plantBombAt:plantBombAt, explodeBomb:explodeBomb, drawBar:drawBar,
   showBanner:showBanner, showToast:showToast, killfeed:killfeed,
+  showNoScopePop:showNoScopePop, bombBlastDamage:bombBlastDamage,
+  spawnSmoke:spawnSmoke,
   updateHUD:updateHUD, isCT:isCT, applyRemoteRadio:applyRemoteRadio, siteAt:siteAt, SITES:function(){return SITES;},
   spawns:function(){return {T:T_SPAWN, CT:CT_SPAWN};},
   setMapDiffMode:function(map,diff,mode){

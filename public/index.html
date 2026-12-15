@@ -51,7 +51,7 @@
     <button type="button" class="slot empty" data-slot="4"><span class="snum">4</span><span class="sname">Grenadă</span><span class="ssub">—</span></button>
     <button type="button" class="slot" data-slot="5"><span class="snum">5</span><span class="sname">Bombă C4</span><span class="ssub">PLANT A/B</span></button>
   </div>
-  <div id="buyChip">BUY ZONE · B · 0:20</div>
+  <div id="buyChip">BUY ZONE · B · 0:15</div>
   <div id="toast"></div>
   <div id="bombStatus" class="plate"></div>
   <div id="plantBar"><div id="plantLabel">PLANTING…</div><div id="plantTrack"><div id="plantFill"></div></div></div>
@@ -63,6 +63,7 @@
   <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
   <div id="hitmarker"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>
   <div id="banner"><div id="bannerTitle">ROUND 1</div><div id="bannerSub">ELIMINATE ALL BOTS</div></div>
+  <div id="noscopePop">NO SCOPE!</div>
   <div id="takeoverPrompt">
     <button type="button" id="takeoverBtn">
       <span id="takeoverTitle">Apasă E ca să intri în bot</span>
@@ -100,6 +101,7 @@
 
 <div id="scopeOverlay"><div id="scopeRing"></div></div>
 <div id="flashOverlay"></div>
+<div id="smokeOverlay"></div>
 
 <div class="overlay hidden" id="buyOverlay">
   <div class="card" id="buyCard">
@@ -179,7 +181,7 @@
       <div class="pc-only"><b>W A S D</b> move · <b>Mouse</b> aim · <b>Left click</b> shoot</div>
       <div class="pc-only"><b>B</b> buy weapons · <b>Right click</b> scope (AWP / SSG 08)</div>
       <div class="pc-only"><b>1</b> armă · <b>2</b> pistol · <b>3</b> cuțit · <b>4</b> grenadă (apasă iar = următoarea) · <b>5</b> bombă (T) / defuse kit (CT) · <b>E</b> plantează / defusează · <b>R</b> reload</div>
-      <div class="pc-only">Sloturile <b>1–5</b> sus în colț · <b>radar</b> sus stânga · <b>B</b> cumpără doar din spawn, primele 20s</div>
+      <div class="pc-only">Sloturile <b>1–5</b> sus în colț · <b>radar</b> sus stânga · <b>B</b> cumpără doar din spawn, primele 15s</div>
       <div class="pc-only"><b>Z</b> radio, apoi <b>1</b> Follow me · <b>2</b> Go go go · <b>3</b> Hold · <b>4</b> Go A · <b>5</b> Go B · <b>6</b> Need backup — boții se împart pe lane-uri</div>
       <div class="pc-only"><b>Shift</b> sprint · <b>Space</b> jump (spread mare!) · <b>C</b> crouch · <b>F</b> inspect armă / cuțit · <b>Esc</b> pause</div>
       <div class="pc-only"><b>Bunny hop</b>: cuțit în mână + ține <b>Space</b> apăsat + A/D și mouse = viteză · <b>Tab</b> scoreboard</div>

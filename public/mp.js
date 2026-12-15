@@ -274,7 +274,7 @@ function applyMatchView(view) {
       if (match.host && lastOppTakeover >= 0 && CS3.bots[lastOppTakeover]) {
         var prevBot = CS3.bots[lastOppTakeover];
         prevBot.mpControlled = false;
-        if (oppState.round === CS3.game.round && CS3.game.phase === "live") {
+        if (oppState.round === CS3.game.round && CS3.game.phase !== "freeze") {
           prevBot.alive = false; prevBot.hp = 0; prevBot.deaths++;
           prevBot.group.visible = true; prevBot.bar.visible = false;
         }
@@ -300,7 +300,7 @@ function applyMatchView(view) {
          resurrected a just-killed guest from his stale alive=true poll,
          so he had to be killed again and again. Respawn happens only
          in resetRound() when the round number advances. */
-      if (!oppState.alive && r.alive && CS3.game.phase === "live" &&
+      if (!oppState.alive && r.alive && CS3.game.phase !== "freeze" &&
           (oppState.round == null || oppState.round === CS3.game.round)) {
         r.hp = 0; CS3.killBot(r, false, { team: "mate", name: "—", kills: 0, money: 0 });
       }
@@ -336,11 +336,14 @@ function applySnapshot(s) {
   }
   g.scoreYou = s.scoreBots; g.scoreBots = s.scoreYou;   /* mirrored perspective */
   g.timer = s.timer;
-  if (s.phase === "roundEnd" && g.phase !== "roundEnd") {
-    g.phase = "roundEnd"; g.phaseT = 2.7;
-    CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 2.7, "#ffd34d");
+  if (s.phase === "roundEnd") {
+    /* host clock wins: 3s of continued play, synced on both screens */
+    if (g.phase !== "roundEnd")
+      CS3.showBanner("ROUND OVER", g.scoreYou + " — " + g.scoreBots, 3, "#ffd34d");
+    g.phase = "roundEnd";
+    if (s.phaseT != null) g.phaseT = Math.max(0.05, s.phaseT);
   } else if (s.phase === "freeze") {
-    if (g.phase !== "live") { g.phase = "freeze";
+    if (g.phase !== "live" && g.phase !== "roundEnd") { g.phase = "freeze";
       if (s.phaseT != null) g.phaseT = s.phaseT; /* host clock wins */ }
   } else if (s.phase !== "roundEnd") {
     g.phase = s.phase;
@@ -410,38 +413,44 @@ window.__mpHostTick = function (dt) {
 };
 
 /* ---------- combat events ---------- */
-function hitData(head, weapon) {
-  return { head: !!head, weapon: weapon || "",
+function hitData(head, weapon, noscope) {
+  return { head: !!head, weapon: weapon || "", noscope: !!noscope,
     fromX: +CS3.player.pos.x.toFixed(2), fromZ: +CS3.player.pos.z.toFixed(2) };
 }
-window.__mpOnHit = function (bot, dmg, head, weapon) {
+window.__mpOnHit = function (bot, dmg, head, weapon, noscope) {
   if (!match) return;
   if (bot.isRemote) q({ type: "hit", target: match.opp,
-    dmg: Math.round(dmg), data: hitData(head, weapon) });
+    dmg: Math.round(dmg), data: hitData(head, weapon, noscope) });
   else if (!match.host) q({ type: "bothit", target: "mate" + bot.i,
-    dmg: Math.round(dmg), data: hitData(head, weapon) });
+    dmg: Math.round(dmg), data: hitData(head, weapon, noscope) });
 };
-window.__mpQueueHit = function (dmg) {
-  if (match) q({ type: "hit", target: match.opp, dmg: Math.round(dmg),
-    data: hitData(false, "") });
-};
-window.__mpOnPlayerDied = function (fromBot, takeoverBody) {
+window.__mpQueueHit = function (dmg, fromName, opts) {
   if (!match) return;
-  q({ type: "died", data: { takeover: !!takeoverBody } });
+  var data = hitData(false, opts && opts.bomb ? "bomb" : "");
+  if (opts && opts.bomb) data.bomb = true;
+  q({ type: "hit", target: match.opp, dmg: Math.round(dmg), data: data });
+};
+window.__mpOnPlayerDied = function (fromBot, takeoverBody, opts) {
+  if (!match) return;
+  q({ type: "died", data: { takeover: !!takeoverBody,
+    bomb: !!(opts && opts.bomb), noscope: !!(opts && opts.noscope) } });
   if (match.host) window.__mpCheckRoundEnd();
 };
 /* Assist killfeed lines ("Killer + Assister ... +$50 assist") are shown
    on BOTH screens: whoever's client produced the line sends it over. */
-window.__mpOnKillfeed = function (html) {
+window.__mpOnKillfeed = function (html, opts) {
   if (!match || suppressFeed) return;
-  if (String(html).indexOf("assist") < 0) return;
+  var send = String(html).indexOf("assist") >= 0 ||
+    (opts && opts.syncFeed);
+  if (opts && opts.noscope && !opts.syncFeed) send = false; /* hit event covers it */
+  if (!send) return;
   q({ type: "feed", data: { html: String(html).slice(0, 400) } });
 };
 function safeFeedHtml(html) {
   return String(html || "")
     .replace(/<(?!\/?span\b)[^>]*>/gi, "")
     .replace(/<span[^>]*>/gi, function (tag) {
-      var m = tag.match(/class\s*=\s*"(you|bot|hs|assist)"/i);
+      var m = tag.match(/class\s*=\s*"(you|bot|hs|assist|noscope)"/i);
       return m ? '<span class="' + m[1] + '">' : "<span>";
     }).slice(0, 400);
 }
@@ -456,6 +465,9 @@ window.__mpOnPlant = function (site) {
 window.__mpOnDefuse = function () {
   if (match && !match.host) q({ type: "defuse" });
 };
+window.__mpOnSmoke = function (x, z) {
+  if (match) q({ type: "smoke", data: { x: +x.toFixed(2), z: +z.toFixed(2) } });
+};
 window.__mpOnFlash = function (pos, owner) {
   if (!match) return;
   if (owner && owner !== "player" && !(CS3.isControlled && CS3.isControlled(owner)))
@@ -466,7 +478,7 @@ window.__mpOnFlash = function (pos, owner) {
     q({ type: "flash" });
 };
 window.__mpCheckRoundEnd = function () {
-  if (!match || CS3.game.phase !== "live") return;
+  if (!match || CS3.game.phase !== "live" || CS3.bomb.state === "exploded") return;
   var enemyAlive = CS3.bots.filter(function (b) { return b.active && b.alive; }).length +
     ((CS3.remoteBot.active && CS3.remoteBot.alive && lastOppTakeover < 0) ? 1 : 0);
   var teamAlive = ((CS3.ownAlive ? CS3.ownAlive() : CS3.player.alive) ? 1 : 0) +
@@ -502,17 +514,24 @@ function handleEvent(ev) {
   if (ev.type === "hit") {
     if (ev.data && ev.data.fromX != null)
       r.group.position.set(ev.data.fromX, 0, ev.data.fromZ);
-    CS3.damagePlayer(ev.dmg, r);
+    CS3.damagePlayer(ev.dmg, ev.data && ev.data.bomb
+      ? { team:"enemy", name:"💣 C4", kills:0, money:0 } : r,
+      { noscope: !!(ev.data && ev.data.noscope),
+        bomb: !!(ev.data && ev.data.bomb) });
     CS3.updateHUD();
   } else if (ev.type === "bothit" && match.host) {
     var idx = parseInt(String(ev.target).replace("mate", ""), 10);
     var mate = CS3.mates[idx];
     if (mate && mate.active && mate.alive) {
-      CS3.damageMate(mate, ev.dmg, CS3.remoteBot);
+      CS3.damageMate(mate, ev.dmg, CS3.remoteBot,
+        { noscope: !!(ev.data && ev.data.noscope) });
       window.__mpCheckRoundEnd();
     }
   } else if (ev.type === "died") {
     remoteDeadRound = Math.max(remoteDeadRound, CS3.game.round);
+    if (ev.data && ev.data.bomb && r.alive)
+      CS3.killfeed('<span class="bot">💣 C4</span> ▸ <span class="bot">' +
+        match.opp + "</span>");
     if (r.alive) {
       r.hp = 0; r.alive = false;
       if (!(ev.data && ev.data.takeover)) r.deaths++;
@@ -523,6 +542,8 @@ function handleEvent(ev) {
     suppressFeed = true;
     CS3.killfeed(safeFeedHtml(ev.data.html));
     suppressFeed = false;
+    if (String(ev.data.html).indexOf("NO SCOPE") >= 0 && CS3.showNoScopePop)
+      CS3.showNoScopePop();
   } else if (ev.type === "plant" && match.host) {
     var site = CS3.SITES().filter(function (s) { return s.name === ev.data.site; })[0];
     if (site && CS3.bomb.state !== "planted")
@@ -534,6 +555,8 @@ function handleEvent(ev) {
     }
   } else if (ev.type === "radio" && match.host) {
     if (CS3.applyRemoteRadio && ev.data) CS3.applyRemoteRadio(ev.data.n);
+  } else if (ev.type === "smoke" && ev.data) {
+    CS3.spawnSmoke(ev.data.x, ev.data.z, 18);
   } else if (ev.type === "flash") {
     var fo = $("flashOverlay");
     if (fo) { fo.style.transition = "none"; fo.style.opacity = 0.92;
