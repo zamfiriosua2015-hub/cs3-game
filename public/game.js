@@ -930,7 +930,7 @@ var gunParts = {}, gunMats = {};
 })();
 /* Butterfly Knife Emerald view-model: emerald blade, twin handles */
 var knifeMesh = new THREE.Group();
-var knifeHandleL = null, knifeHandleR = null, knifeFlipT = 0, knifeSwingT = 0;
+var knifeHandleL = null, knifeHandleR = null, knifeFlipT = 0, knifeFlipDur = 0.6, knifeSwingT = 0;
 (function buildKnife() {
   var emerald = new THREE.MeshLambertMaterial({ color:0x12b76a, emissive:0x065f36 });
   var emeraldDark = new THREE.MeshLambertMaterial({ color:0x0b7a4b, emissive:0x043d24 });
@@ -1154,7 +1154,7 @@ function drawBar(bot) {
 var game = {
   mode:"menu",            // menu | playing | paused | ended
   phase:"freeze",         // freeze | live | roundEnd
-  diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:15,
+  diff:"medium", cfg:DIFFS.medium, map:"dust2", buyTimeLeft:20,
   matchType:"5v5", username:"Player", side:"T",
   round:1, scoreYou:0, scoreBots:0, timer:ROUND_TIME, phaseT:0, lossStreak:0,
   kills:0, deaths:0, assists:0, headshots:0, shots:0, hits:0, time:0
@@ -1313,7 +1313,7 @@ var NADE_ORDER = ["he", "flash", "smoke", "molotov", "incendiary", "decoy"];
 var NADE_SHORT = { he:"HE", flash:"Flash", smoke:"Smoke", molotov:"Molotov", incendiary:"Incendiary", decoy:"Decoy" };
 var NADE_CODE = { he:"HE", flash:"FL", smoke:"SM", molotov:"MOL", incendiary:"INC", decoy:"DEC" };
 var NADE_COLORS = { he:0x3f4a3a, flash:0xb9c4cf, smoke:0x6b7280, molotov:0xc75b28, incendiary:0x2e5f8a, decoy:0x8a6f4c };
-var NADE_TOTAL_MAX = 4, BUY_TIME = 15;
+var NADE_TOTAL_MAX = 4, BUY_TIME = 20, FREEZE_TIME = 10;
 function nadeTotal() {
   return NADE_ORDER.reduce(function (a, k) { return a + inv.nades[k]; }, 0);
 }
@@ -1552,9 +1552,9 @@ function switchWeapon(id) {
   if (!ok) return false;
   mags[inv.current] = weapon.ammo;
   if (WEAPONS[inv.current]) inv.last = inv.current;
-  inspectT = 0;
+  inspectT = 0; knifeFlipT = 0;
   inv.current = id;
-  if (id === "knife") knifeFlipT = 0.6;   /* butterfly flip on equip */
+  if (id === "knife") { knifeFlipT = 0.6; knifeFlipDur = 0.6; } /* butterfly flip on equip */
   var w = curWeapon();
   weapon.mag = w.mag || 0;
   weapon.ammo = WEAPONS[id]
@@ -1703,7 +1703,7 @@ function buyItem(id) {
   var inLayout = buyLayout().some(function (col) {
     return col.groups.some(function (g) { return g[1].indexOf(id) >= 0; });
   });
-  if (!it || !inLayout || itemOwned(id) || inv.money < it.price) { sfx.dry(); return; }
+  if (!canBuyNow() || !it || !inLayout || itemOwned(id) || inv.money < it.price) { sfx.dry(); return; }
   inv.money -= it.price;
   if (id === "zeus") {
     /* Zeus lives on slot 3 with the knife — never as the pistol */
@@ -3096,6 +3096,7 @@ function resetRound() {
   var cw = curWeapon();
   weapon.mag = cw.mag || 0; weapon.ammo = cw.mag || 0;
   weapon.reloading = 0; weapon.firing = false;
+  inspectT = 0; knifeFlipT = 0;
   setScope(0);
   applyWeaponView();
   grenades.forEach(function (g) { scene.remove(g.mesh); }); grenades = [];
@@ -3121,17 +3122,17 @@ function resetRound() {
   }
   resetBomb();
   game.timer = ROUND_TIME; lastTimerSec = -1;
-  game.phase = "freeze"; game.phaseT = window.__mpActive ? 5 : 1.7;
+  game.phase = "freeze"; game.phaseT = FREEZE_TIME;
   var coarse = window.matchMedia && window.matchMedia("(pointer:coarse)").matches;
   showBanner((MAP_NAMES[game.map] || "DUST 2") + " · ROUND " + game.round,
     game.round === 1
       ? (coarse ? "SLOTURI 1–5 SUS ÎN COLȚ · $ CUMPĂRĂ DIN SPAWN"
-                : "1–5 ARME · B CUMPĂRĂ DIN SPAWN (15s) · CLICK = SHOOT")
+                : "1–5 ARME · B CUMPĂRĂ DIN SPAWN (20s: 10 freeze + 10 în rundă) · CLICK = SHOOT")
       : (game.scoreYou === WIN_ROUNDS - 1 || game.scoreBots === WIN_ROUNDS - 1
           ? "MATCH POINT · " : "") +
         (isCT() ? "DEFEND A/B · DEFUSE CU E · " : "PLANT AT A/B OR ELIMINATE · ") +
         moneyFmt(inv.money) + " · B DIN SPAWN",
-    window.__mpActive ? 2.4 : 1.7, "#fff");
+    2.4, "#fff");
   updateHUD();
 }
 function startMatch() {
@@ -3672,19 +3673,21 @@ remoteBot.group.traverse(function (m) { if (m.isMesh && m.userData.part) botMesh
 var allTargets = shootables.concat(botMeshes);
 var tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3();
 
-var inspectT = 0;
+var inspectT = 0, INSPECT_TIME = 2.8;
 function inspectWeapon() {
   /* F on laptop / INSPECT button on phone: show off the current
-     weapon — butterfly flip, gun tilt, grenade/bomb turn. Movement
-     keeps working; firing cancels it. */
+     weapon — butterfly flip, gun tilt, grenade/bomb turn, ~2.8s.
+     Movement keeps working; firing cancels it. While the animation
+     runs, inspect cannot be retriggered (silently — no message). */
   if (game.mode !== "playing" || buyOpen || !player.alive) return;
+  if (inspectT > 0) return;
   if (scopeLevel > 0) setScope(0);
-  if (inv.current === "knife") { knifeFlipT = 0.85; inspectT = 0; }
-  else inspectT = 1.15;
+  inspectT = INSPECT_TIME;
+  if (inv.current === "knife") { knifeFlipT = INSPECT_TIME; knifeFlipDur = INSPECT_TIME; }
   sfx.click();
 }
 function jump() {
-  if (game.mode !== "playing" || !combatPhase() || !player.alive) return;
+  if (game.mode !== "playing" || !combatPhase() || !player.alive || buyOpen) return;
   if (player.grounded) { player.vy = 4.7; player.grounded = false; sfx.jump(); }
 }
 function startReload() {
@@ -3843,6 +3846,7 @@ function rayHitBot(range) {
 }
 function shootPlayer(heavy) {
   if (!combatPhase() || !player.alive || weapon.reloading > 0 || buyOpen) return;
+  inspectT = 0; knifeFlipT = 0; /* firing cancels inspect */
   if (!WEAPONS[inv.current]) return;
   var w = curWeapon();
   pendingNoScope = false;
@@ -4636,7 +4640,7 @@ player.eyeNow = 1.65; player.jumpY = 0; player.speedMag = 0;
 function updatePlayer(dt) {
   /* No pointer lock (iframe refused it): resting the cursor at a screen
      edge keeps turning that way, so you can still spin a full 360°. */
-  if (finePointer && !pointerLocked && mousePos.x !== null && player.alive) {
+  if (finePointer && !pointerLocked && !buyOpen && mousePos.x !== null && player.alive) {
     var edge = 26, w = window.innerWidth, h = window.innerHeight;
     if (mousePos.x < edge) player.yaw += (1 - mousePos.x / edge) * 1.9 * dt;
     else if (mousePos.x > w - edge) player.yaw -= (1 - (w - mousePos.x) / edge) * 1.9 * dt;
@@ -4649,13 +4653,14 @@ function updatePlayer(dt) {
   if (keys["w"] || keys["arrowup"]) iz += 1;
   if (keys["s"] || keys["arrowdown"]) iz -= 1;
   ix += joy.x; iz += -joy.y;
+  if (buyOpen) { ix = 0; iz = 0; } /* menu open: you stand still, game runs on */
   var mag = Math.hypot(ix, iz);
   if (mag > 1) { ix /= mag; iz /= mag; mag = 1; }
   var crouchKey = keys["c"] || keys["control"];
-  var crouching = player.crouch || crouchKey;
+  var crouching = !buyOpen && (player.crouch || crouchKey);
   var sprint = (keys["shift"] || (Math.hypot(joy.x, joy.y) > 0.93 && iz > 0.4)) && !crouching;
   var bhop = inv.current === "knife" && keys[" "] && player.alive &&
-    combatPhase() && !crouching;
+    combatPhase() && !crouching && !buyOpen;
   if (bhop && player.grounded) {
     /* hop again the instant you land: speed builds toward the cap */
     player.vy = 4.7; player.grounded = false;
@@ -4664,7 +4669,7 @@ function updatePlayer(dt) {
   }
   if (!bhop && player.grounded) player.bhopBoost = 0;
   var speed = !player.alive || !combatPhase() || bomb.planting ||
-    bomb.playerDefusing ? 0
+    bomb.playerDefusing || buyOpen ? 0
     : ((crouching ? 2.7 : sprint ? 7.5 : 5.6) +
        (inv.current === "knife" ? (player.bhopBoost || 0) : 0)) *
       curWeapon().move * (scopeLevel > 0 ? 0.55 : 1);
@@ -4744,7 +4749,7 @@ function updatePlayer(dt) {
   if (knifeFlipT > 0) knifeFlipT = Math.max(0, knifeFlipT - dt);
   if (knifeSwingT > 0) knifeSwingT = Math.max(0, knifeSwingT - dt);
   if (inspectT > 0) inspectT = Math.max(0, inspectT - dt);
-  var flipP = knifeFlipT > 0 ? 1 - knifeFlipT / 0.85 : 0;
+  var flipP = knifeFlipT > 0 ? 1 - knifeFlipT / (knifeFlipDur || 0.6) : 0;
   var flipSpin = knifeFlipT > 0 ? Math.sin(flipP * Math.PI * 2) * 2.4 : 0;
   var swingP = knifeSwingT > 0 ? Math.sin((1 - knifeSwingT / 0.32) * Math.PI) : 0;
   knifeMesh.rotation.set(-weapon.recoil * 0.55 - swingP * 0.7,
@@ -4757,7 +4762,7 @@ function updatePlayer(dt) {
     knifeHandleL.rotation.y = -open;
     knifeHandleR.rotation.y = open;
   }
-  var ip = inspectT > 0 ? Math.sin((1 - inspectT / 1.15) * Math.PI) : 0;
+  var ip = inspectT > 0 ? Math.sin((1 - inspectT / INSPECT_TIME) * Math.PI) : 0;
   gun.rotation.y = 0.045 + ip * 0.95;
   gun.rotation.z = ip * 0.38;
   gun.position.y += ip * 0.045;
@@ -4922,7 +4927,10 @@ function frameTick() {
      }
      updateBuyChip();
    }
-   if (!buyOpen && !orientationHold) {
+   if (buyOpen && (!player.alive || game.phase === "roundEnd")) closeBuy();
+   if (!orientationHold) {
+    /* buy menu open does NOT pause: freeze/round timers, bots and the
+       friend keep going; only your own movement/firing are blocked */
     game.time += dt;
     if (game.phase === "freeze") {
       game.phaseT -= dt;

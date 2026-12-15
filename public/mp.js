@@ -206,6 +206,7 @@ function hostSnapshot() {
   var g = CS3.game, bomb = CS3.bomb;
   return {
     round: g.round, phase: g.phase, phaseT: +g.phaseT.toFixed(2), timer: Math.ceil(g.timer),
+    buyTimeLeft: +Math.max(0, g.buyTimeLeft).toFixed(2),
     scoreYou: g.scoreYou, scoreBots: g.scoreBots,
     bomb: { state: bomb.state, site: bomb.site, x: bomb.x, z: bomb.z,
       timer: Math.ceil(bomb.timer), wasPlanted: bomb.wasPlanted },
@@ -327,7 +328,7 @@ function applySnapshot(s) {
       lastOppTakeover = -1; window.__mpOppTakeover = -1;
       CS3.resetRound();           /* revive, respawn, buy time, loadout rules */
       g.phase = "freeze";
-      g.phaseT = Math.max(0.1, s.phaseT != null ? s.phaseT : 5);
+      g.phaseT = Math.max(0.1, s.phaseT != null ? s.phaseT : 10);
       var r = CS3.remoteBot;
       r.active = true; r.alive = true; r.hp = r.maxHp = 100; r.group.visible = true;
       r.group.rotation.set(0, 0, 0);
@@ -336,6 +337,8 @@ function applySnapshot(s) {
   }
   g.scoreYou = s.scoreBots; g.scoreBots = s.scoreYou;   /* mirrored perspective */
   g.timer = s.timer;
+  if (s.buyTimeLeft != null && s.phase !== "roundEnd")
+    g.buyTimeLeft = s.buyTimeLeft;   /* 20s buy clock synced from host */
   if (s.phase === "roundEnd") {
     /* host clock wins: 3s of continued play, synced on both screens */
     if (g.phase !== "roundEnd")
@@ -343,8 +346,12 @@ function applySnapshot(s) {
     g.phase = "roundEnd";
     if (s.phaseT != null) g.phaseT = Math.max(0.05, s.phaseT);
   } else if (s.phase === "freeze") {
-    if (g.phase !== "live" && g.phase !== "roundEnd") { g.phase = "freeze";
-      if (s.phaseT != null) g.phaseT = s.phaseT; /* host clock wins */ }
+    /* host clock wins: 10s freeze synced on both screens. If the guest
+       slipped into live early, pull him back while host still freezes. */
+    if (g.phase === "freeze" || (g.phase === "live" && s.phaseT > 0.4)) {
+      g.phase = "freeze";
+      if (s.phaseT != null) g.phaseT = s.phaseT;
+    }
   } else if (s.phase !== "roundEnd") {
     g.phase = s.phase;
   }

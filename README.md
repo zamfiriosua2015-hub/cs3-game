@@ -19,9 +19,13 @@
 > - Loviturile primite se aplică **pe rând**, cu flash roșu, săgeată spre
 >   cel care trage și HP care scade vizibil în trepte (ex. Glock:
 >   100 → 74 → 48 → 22). Hitmarker-ul arată damage-ul (-26).
-> - **Freeze time 5 secunde** la început de rundă online: poți cumpăra
->   (B), dar nu te miști și nu tragi — nimeni nu mai ajunge instant în
+> - **Freeze time 10 secunde** la început de rundă: poți cumpăra (B),
+>   dar nu te miști și nu tragi — nimeni nu mai ajunge instant în
 >   spawn-ul celuilalt. Countdown-ul se vede sus pe ambele ecrane.
+>   Cumpărarea durează **20s în total**: 10s freeze + încă 10s după ce
+>   runda pornește (doar din spawn). Meniul de cumpărare **nu mai pune
+>   jocul pe pauză** — runda, boții și prietenul merg mai departe cât
+>   cumperi; tu doar stai pe loc cât e meniul deschis.
 > - Fișiere schimbate: `public/game.js`, `public/mp.js`, `public/mp.css`,
 >   `public/index.html`, `lib/server.js`, `README.md`.
 
@@ -169,10 +173,10 @@ username pe orice dispozitiv, nu se poate schimba.
 
 - **Laptop:** WASD mișcare, click pe joc = mouse blocat (pointer lock, întoarcere
   nelimitată, Esc deblochează), click stânga tragi (poți mișca ținta în timp ce tragi),
-  click dreapta scope AWP/SSG/AUG/SG, **B** magazin (doar în spawn, primele 15s),
+  click dreapta scope AWP/SSG/AUG/SG, **B** magazin (doar în spawn, primele 20s: 10s freeze + 10s în rundă; jocul nu se pune pe pauză cât cumperi),
   **1-5** sloturi (1 armă, 2 pistol, 3 cuțit/Zeus, 4 grenadă, 5 bombă/defuse),
   **4** de mai multe ori = schimbi grenada, **3 de două ori** = Zeus (charge 15s),
-  **E** ținut = plantează/defuse, **F** inspect, **Z apoi 1-6** radio
+  **E** ținut = plantează/defuse, **F** inspect (~2,8s, nu se poate spama până nu se termină animația; trasul îl anulează), **Z apoi 1-6** radio
   (1 Follow me, 2 Go go go, 3 Hold, 4 Go A, 5 Go B, 6 Need backup),
   **Space** ținut cu cuțitul = bunny hop, **Tab** scoreboard (K/A/D/$), **R** reload.
   Mori în 5v5: **E** = intri în coechipierul bot (iar **E** pentru următorul
